@@ -27,6 +27,20 @@ export const MODES = Object.freeze({
   s: {name: '前傾・後傾（タイヤ同期）', preview: LEAN_PREVIEW},
   z: {name: '前傾・後傾（車軸だけ）', preview: LEAN_PREVIEW}
 });
+// What each sketch can run, by the name in its READY line. servo_runner interprets 角度 / 車輪 / 待つ;
+// axle_ver2 only starts its built-in modes (z7_link.h accepts exactly one M<key> token).
+export const FIRMWARE = Object.freeze({
+  servo_runner: Object.freeze({modes: false, ops: true}),
+  axle_ver2: Object.freeze({modes: true, ops: false})
+});
+// Why the connected sketch cannot run this program, or null. Unknown sketches and broken programs are not judged here.
+export function firmwareProblem(program, firmware) {
+  const can = FIRMWARE[firmware];
+  if (!can || program.errors.length) return null;
+  if (program.mode && !can.modes) return `${firmware} はモードを実行できません（モードは axle_ver2 用）。角度・車輪・待つで書いてください`;
+  if (!program.mode && !can.ops) return `${firmware} が実行できるのは「モード ${Object.keys(MODES).join(' / ')}」の1行だけです`;
+  return null;
+}
 const ALL = new Set(['all', '全部', '全て', 'すべて', '*']);
 
 function parseServos(token) {

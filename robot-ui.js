@@ -1,5 +1,5 @@
 // 05 コマンドの動作コード / 仮入力 / シミュレーター / Arduino (Web Serial)
-import {COMMAND_IDS, DEFAULT_PROGRAMS, MODES, MotionPlayer, SERVO_NAMES, parseMotionCode, stepPose, toWire} from './motion.js';
+import {COMMAND_IDS, DEFAULT_PROGRAMS, FIRMWARE, MODES, MotionPlayer, SERVO_NAMES, firmwareProblem, parseMotionCode, stepPose, toWire} from './motion.js';
 import {every} from './clock.js';
 
 const $ = id => document.getElementById(id);
@@ -15,7 +15,8 @@ export function initRobot() {
   let current = {command: 'STOP', source: '—'}, sequenceTimer = null, lastGuitar = null;
   // What the Arduino itself confirmed (from its replies), so the screen shows whether a line really arrived.
   function setAck(text, state = '') { $('arduinoAck').textContent = `Arduino：${text}`; $('arduinoAck').dataset.state = state; }
-  const serial = {port: null, writer: null, reader: null, closed: null, heartbeat: null, ready: false};
+  // firmware: the sketch name from its READY line (null until then); decides which commands can run.
+  const serial = {port: null, writer: null, reader: null, closed: null, heartbeat: null, ready: false, firmware: null};
 
   // ---------- programs ----------
   function loadPrograms() {
@@ -29,17 +30,24 @@ export function initRobot() {
   }
   const save = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(programs)); } catch {} };
   const compile = id => parseMotionCode(programs[id].code, {loop: programs[id].loop});
+  const unsupported = id => firmwareProblem(compile(id), serial.firmware);
 
   function renderTabs() {
     $('cmdTabs').replaceChildren(...COMMAND_IDS.map(id => {
       const b = document.createElement('button');
       b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === selected));
       b.dataset.command = id;
-      const errors = compile(id).errors.length;
-      b.innerHTML = `<b>${id}</b><small>${labels[id] ?? '未割り当て'}</small>${errors ? '<em>エラー</em>' : ''}`;
+      const errors = compile(id).errors.length, problem = !errors && unsupported(id);
+      b.innerHTML = `<b>${id}</b><small>${labels[id] ?? '未割り当て'}</small>${errors ? '<em>エラー</em>' : problem ? '<em>非対応</em>' : ''}`;
+      if (problem) b.title = problem;
       b.onclick = () => { selected = id; showEditor(); };
       return b;
     }));
+    for (const b of $('commandPad').children) {
+      const problem = b.dataset.command !== 'STOP' && unsupported(b.dataset.command);
+      b.classList.toggle('unsupported', !!problem); b.title = problem || '';
+    }
+    renderLink();
   }
   function showEditor() {
     $('motionCode').value = programs[selected].code;
@@ -63,6 +71,8 @@ export function initRobot() {
         ? `OK · スケッチのモード ${program.mode}（${MODES[program.mode].name}）· 動きはArduino側の設定で決まります（シミュレーターは目安）`
         : `OK · 命令 ${program.ops.length} 個 · 1周 ${program.totalWait} ミリ秒 · ${program.loop ? 'くり返す' : '1回だけ'}`;
       $('motionStatus').className = 'small ok'; $('motionWire').textContent = wire; $('motionRun').disabled = false;
+      const problem = firmwareProblem(program, serial.firmware);
+      if (problem) { $('motionStatus').textContent = `⚠ ${problem}`; $('motionStatus').className = 'small error'; $('motionRun').disabled = true; }
     } catch (error) {
       $('motionStatus').textContent = error.message; $('motionStatus').className = 'small error'; $('motionWire').textContent = '—'; $('motionRun').disabled = true;
     }
@@ -86,6 +96,8 @@ export function initRobot() {
       send('STOP');
     } else {
       const program = compile(command);
+      const problem = firmwareProblem(program, serial.firmware);
+      if (problem) { log(`× ${command}：${problem}`, 'error'); return false; }
       let wire;
       try { wire = toWire(command, program); } catch (error) { log(`× ${command}: ${error.message}`, 'error'); return false; }
       player.run(command, program, performance.now());
@@ -149,9 +161,13 @@ export function initRobot() {
   }
   function renderLink() {
     const on = $('guitarLink').checked, connected = !!serial.writer;
+    // Assigned commands the connected sketch cannot run: the guitar link sends STOP for them.
+    const blocked = Object.keys(labels).filter(id => unsupported(id)).sort();
     $('guitarLink03').checked = on;
-    $('linkStatus').textContent = !on ? '送信オフ（チェックで05のサーボへ送信）' : !connected ? '送信オン・Arduino未接続（シミュレーターのみ）' : `送信中 → ${lastGuitar ?? '待機'}（${$('arduinoAck').textContent}）`;
+    $('linkStatus').textContent = (!on ? '送信オフ（チェックで05のサーボへ送信）' : !connected ? '送信オン・Arduino未接続（シミュレーターのみ）' : `送信中 → ${lastGuitar ?? '待機'}（${$('arduinoAck').textContent}）`)
+      + (blocked.length ? ` ／ ⚠ ${blocked.map(id => `${id}（${labels[id]}）`).join('・')}は ${serial.firmware} で動きません（代わりにSTOP）` : '');
     $('linkStatus').dataset.on = String(on && connected);
+    $('linkStatus').dataset.warn = String(blocked.length > 0);
   }
   $('guitarLink03').onchange = () => { $('guitarLink').checked = $('guitarLink03').checked; $('guitarLink').onchange(); };
   $('guitarLink').onchange = () => {
@@ -195,12 +211,22 @@ export function initRobot() {
           else if (word === 'READY' && serial.ready) { setAck('再起動しました（電源不足の可能性）', 'error'); current = {command: 'STOP', source: 'Arduino再起動'}; player.stop(performance.now()); renderStatus(); }
           renderLink();
           if (line.startsWith('READY') && !serial.ready) {
-            serial.ready = true; setAck('待機中（STOP）', 'ok'); setSerialState('ARDUINO 接続中', true);
-            $('serialStatus').textContent = 'Arduinoの準備ができました。コマンドを実行するとサーボが動きます。';
+            serial.ready = true; serial.firmware = kind || null;
+            setAck('待機中（STOP）', 'ok'); setSerialState(`${serial.firmware ?? 'ARDUINO'} 接続中`, true);
+            $('serialStatus').textContent = `Arduinoの準備ができました（スケッチ：${serial.firmware ?? '不明'}）。コマンドを実行するとサーボが動きます。`;
+            firmwareChanged();
           }
         }
       }
     } catch (error) { if (serial.port) log(`受信エラー：${error.message}`, 'error'); }
+  }
+  // Re-check every command against the sketch that answered READY (motion.js FIRMWARE).
+  function firmwareChanged() {
+    validate(); renderTabs();
+    if (!serial.firmware) return;
+    if (!FIRMWARE[serial.firmware]) { log(`スケッチ ${serial.firmware}：対応表にないため、コマンドが実行できるかは事前に確認しません`); return; }
+    const blocked = COMMAND_IDS.filter(id => unsupported(id));
+    log(blocked.length ? `スケッチ ${serial.firmware}：${blocked.join(', ')} はこのスケッチでは実行できません（05のタブに「非対応」と表示）` : `スケッチ ${serial.firmware}：A〜H をすべて実行できます`);
   }
   async function connect() {
     if (!('serial' in navigator)) return;
@@ -226,13 +252,13 @@ export function initRobot() {
   async function disconnect() {
     const {port, writer, reader, closed, heartbeat} = serial;
     heartbeat?.();
-    Object.assign(serial, {port: null, writer: null, reader: null, closed: null, heartbeat: null, ready: false});
+    Object.assign(serial, {port: null, writer: null, reader: null, closed: null, heartbeat: null, ready: false, firmware: null});
     try { if (writer) { await writer.write('STOP\n'); } } catch {}
     try { await reader?.cancel(); } catch {}
     try { await writer?.close(); } catch {}
     await Promise.all(closed ?? []);
     try { await port?.close(); } catch {}
-    setSerialState('未接続', false); setAck('未接続');
+    setSerialState('未接続', false); setAck('未接続'); firmwareChanged();
     $('serialStatus').textContent = port ? '切断しました（切断前にSTOPを送信）。' : $('serialStatus').textContent;
   }
   $('serialConnect').onclick = connect;
@@ -310,7 +336,11 @@ export function initRobot() {
     fromGuitar(command) {
       if (!$('guitarLink').checked) { lastGuitar = null; return; }
       if (command === lastGuitar) return;
-      lastGuitar = command; cancelSequence(); execute(command, 'ギター判定'); renderLink();
+      lastGuitar = command; cancelSequence();
+      // A command that cannot run (an error in its code, or not supported by the connected sketch)
+      // must not leave the previous motion running on the robot.
+      if (!execute(command, 'ギター判定')) execute('STOP', `ギター判定 ${command} は実行できないため停止`);
+      renderLink();
     },
     stop(source) { cancelSequence(); lastGuitar = null; renderLink(); if (current.command !== 'STOP') execute('STOP', source); }
   };

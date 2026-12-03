@@ -45,7 +45,7 @@ canvas.radar{height:360px;background:#fff;border-color:var(--line)}.radar-note{m
 .cmd-tabs button{min-height:0;padding:8px 6px;text-align:left;display:flex;flex-direction:column;gap:2px;font-weight:500}
 .cmd-tabs button b{font-size:16px}.cmd-tabs button small{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cmd-tabs button em{font-style:normal;font-size:10px;color:#c0392b}
-.cmd-tabs button[aria-selected=true]{background:var(--accent);color:#fff;border-color:var(--accent)}.cmd-tabs button[aria-selected=true] small{color:#e5f2ee}
+.cmd-tabs button[aria-selected=true]{background:var(--accent);color:#fff;border-color:var(--accent)}.cmd-tabs button[aria-selected=true] small{color:#e5f2ee}.cmd-tabs button[aria-selected=true] em{color:#ffe0dc}
 textarea{width:100%;font:13px/1.7 ui-monospace,"Cascadia Code",Consolas,monospace;color:inherit;border:1px solid #d2ded6;border-radius:9px;padding:12px;background:#fbfdfc;resize:vertical}
 textarea[aria-invalid=true]{border-color:#e08b80}
 .check{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:12px 0;cursor:pointer}.check input{margin-top:4px;accent-color:var(--accent)}
@@ -71,4 +71,5 @@ canvas.robot-sim{height:340px;background:#fff;border-color:var(--line);margin-to
 @media(max-width:1000px){.robot-layout{grid-template-columns:1fr}}
 @media(max-width:520px){.command-pad{grid-template-columns:repeat(5,1fr)}.cmd-tabs{grid-template-columns:repeat(2,1fr)}.servo-readout{grid-template-columns:1fr 1fr}}
 .link-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px}.link-row .check{margin:0;font-weight:600}
-.link-status{font-size:12px;color:var(--muted);padding:4px 10px;border-radius:20px;background:#f2f6f3}.link-status[data-on=true]{background:#eaf5ee;color:#316b60;font-weight:600}
+.link-status{font-size:12px;color:var(--muted);padding:4px 10px;border-radius:20px;background:#f2f6f3}.link-status[data-on=true]{background:#eaf5ee;color:#316b60;font-weight:600}.link-status[data-warn=true]{background:#fdecea;color:#b03a2e}
+.command-pad button.unsupported{opacity:.45}

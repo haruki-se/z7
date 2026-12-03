@@ -22,7 +22,8 @@ try {
         if (line === 'STOP') push('OK STOP' + NL);
       }
     }});
-    const port = {open: async () => setTimeout(() => push('READY servo_runner 1' + NL), 100), close: async () => {}, readable, writable};
+    // axle_ver2: the default A-D are its modes. It rejects anything else, so the page must not send E-H to it.
+    const port = {open: async () => setTimeout(() => push('READY axle_ver2 1' + NL), 100), close: async () => {}, readable, writable};
     Object.defineProperty(navigator, 'serial', {value: {requestPort: async () => port, addEventListener() {}}});
   });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -42,7 +43,13 @@ try {
   await page.click('#motionReset');
   assert(await page.isEnabled('#motionRun'));
   await page.click('#serialConnect');
-  await page.waitForFunction(() => document.querySelector('#serialBadge').textContent === 'ARDUINO 接続中');
+  await page.waitForFunction(() => document.querySelector('#serialBadge').textContent === 'axle_ver2 接続中');
+  // Commands the sketch cannot run are marked and never sent.
+  assert.match(await page.textContent('#cmdTabs button[data-command="E"]'), /非対応/);
+  assert.doesNotMatch(await page.textContent('#cmdTabs button[data-command="A"]'), /非対応/);
+  await page.click('#commandPad button[data-command="E"]');
+  await page.waitForFunction(() => document.querySelector('#serialLog').textContent.includes('× E'));
+  assert(!(await page.evaluate(() => window.__sent.some(l => l.startsWith('RUN E')))), 'E is not sent to axle_ver2');
   await page.click('#commandPad button[data-command="B"]');
   await page.waitForFunction(() => window.__sent.includes('RUN B 1 Mw'));
   await page.waitForFunction(() => document.querySelector('#serialLog').textContent.includes('OK RUN B'));
@@ -73,6 +80,7 @@ try {
   // Re-assigning a command is reflected immediately and persisted.
   await page.selectOption('#assign-calm', 'E');
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('guitar-motion-lab/gesture-config/v1')).assignments.calm), 'E');
+  assert.match(await page.textContent('#linkStatus'), /⚠ E（落ち着いた演奏）は axle_ver2 で動きません/);
   await page.selectOption('#assign-calm', 'C');
 
   // Record a short take and analyze it offline.

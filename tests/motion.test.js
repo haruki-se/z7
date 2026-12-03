@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {COMMAND_IDS, DEFAULT_PROGRAMS, MAX_LINE, MODES, MotionPlayer, parseMotionCode, stepPose, toWire} from '../motion.js';
+import {COMMAND_IDS, DEFAULT_PROGRAMS, MAX_LINE, MODES, MotionPlayer, firmwareProblem, parseMotionCode, stepPose, toWire} from '../motion.js';
 
 // Mirrors parseToken() in firmware/servo_runner/servo_runner.ino.
 const FIRMWARE_TOKEN = /^(D(\d+)|A([1-4]|\*):(\d+)(:(\d+))?|W([1-4]|\*):(-?\d+))$/;
@@ -37,6 +37,18 @@ test('every default program compiles to a line its firmware accepts', () => {
     const line = toWire(id, program);
     assert(program.mode ? axleAccepts(line) : firmwareAccepts(line), `${id}: ${line}`);
   }
+});
+test('sketch check agrees with what each firmware accepts; unknown sketches are not checked', () => {
+  const programs = [...COMMAND_IDS.map(id => DEFAULT_PROGRAMS[id]), {code: 'モード z', loop: false}, {code: '角度 1,4 60 200\n待つ 300', loop: true}, {code: '', loop: false}];
+  for (const {code, loop} of programs) {
+    const program = parseMotionCode(code, {loop}), line = toWire('A', program);
+    assert.equal(firmwareProblem(program, 'servo_runner') === null, firmwareAccepts(line), `servo_runner: ${line}`);
+    assert.equal(firmwareProblem(program, 'axle_ver2') === null, axleAccepts(line), `axle_ver2: ${line}`);
+  }
+  assert.match(firmwareProblem(parseMotionCode('モード b'), 'servo_runner'), /axle_ver2/);
+  assert.match(firmwareProblem(parseMotionCode('車輪 全部 0', {loop: false}), 'axle_ver2'), /モード b \/ w \/ s \/ z/);
+  for (const firmware of ['pendulum', null, undefined]) assert.equal(firmwareProblem(parseMotionCode('モード b'), firmware), null, String(firmware));
+  assert.equal(firmwareProblem(parseMotionCode('角度 9 90'), 'axle_ver2'), null, 'code errors are reported by the parser, not here');
 });
 test('default assignment: A-D run the sketch modes b / w / s / z', () => {
   const modes = ['A', 'B', 'C', 'D'].map(id => parseMotionCode(DEFAULT_PROGRAMS[id].code).mode);
