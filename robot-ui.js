@@ -1,5 +1,6 @@
 // 05 コマンドの動作コード / 仮入力 / シミュレーター / Arduino (Web Serial)
 import {COMMAND_IDS, DEFAULT_PROGRAMS, MODES, MotionPlayer, SERVO_NAMES, parseMotionCode, stepPose, toWire} from './motion.js';
+import {every} from './clock.js';
 
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'guitar-motion-lab/programs/v2';
@@ -216,7 +217,7 @@ export function initRobot() {
       // Uno/Nano reboot when the port opens; ask again in case the boot banner was missed.
       setTimeout(() => { if (serial.port && !serial.ready) write('HELLO'); }, 2000);
       setTimeout(() => { if (serial.port && !serial.ready) $('serialStatus').textContent = '応答がありません。servo_runner か axle_ver2 を書き込んだか、ボーレート115200か確認してください。'; }, 4000);
-      serial.heartbeat = setInterval(() => write('HB'), HEARTBEAT_MS);
+      serial.heartbeat = every(HEARTBEAT_MS, () => write('HB')); // keeps its rate while the page is hidden
     } catch (error) {
       if (error.name !== 'NotFoundError') $('serialStatus').textContent = `接続できませんでした：${error.message}`;
       await disconnect();
@@ -224,7 +225,7 @@ export function initRobot() {
   }
   async function disconnect() {
     const {port, writer, reader, closed, heartbeat} = serial;
-    clearInterval(heartbeat);
+    heartbeat?.();
     Object.assign(serial, {port: null, writer: null, reader: null, closed: null, heartbeat: null, ready: false});
     try { if (writer) { await writer.write('STOP\n'); } } catch {}
     try { await reader?.cancel(); } catch {}

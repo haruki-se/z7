@@ -4,6 +4,7 @@ import {GESTURES, SILENCE, COMMAND_LETTERS, DEFAULT_GESTURE_CONFIG, PlayingClass
 import {analyzeTake, takeCsv} from './take.js';
 import {selectChannel} from './comparison.js';
 import {initRobot} from './robot-ui.js';
+import {every} from './clock.js';
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'guitar-motion-lab/gesture-config/v1';
 const ATTACK_DB = 6, LIVE_SECONDS = 10;
@@ -281,7 +282,6 @@ function showCurrent(prefix, state, command) {
 }
 function renderCommand() {
   const live = isFresh() ? decision : null;
-  if (session?.ready) robot.fromGuitar(live?.command ?? 'STOP');
   const state = live?.state ?? SILENCE.id;
   showCurrent('live', state, live?.command ?? SILENCE.command);
   $('commandReason').textContent = session?.ready ? reasonText(live) : '入力またはデモ演奏を開始してください。';
@@ -289,6 +289,11 @@ function renderCommand() {
   const now = history.at(-1)?.time ?? 0;
   drawTimeline($('liveTimeline'), history, now - LIVE_SECONDS, now, {relative: true});
 }
+
+// Sending to the robot has its own clock: page timers (the 50 ms screen update above) slow down to
+// once a second while the page is hidden, which would delay commands and trip the Arduino watchdog.
+function sendGuitarCommand() { if (session?.ready) robot.fromGuitar(isFresh() ? decision?.command ?? 'STOP' : 'STOP'); }
+every(50, sendGuitarCommand);
 
 // ---------- judgement map: silence in the center, one axis per playing style ----------
 // Each axis runs 0 (center ring) -> 1 (rim). The shaded band past the dashed line is where that style wins.
