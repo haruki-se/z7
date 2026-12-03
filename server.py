@@ -14,7 +14,7 @@ from protocol import WATCHDOG_SECONDS
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css"), "/app.js": ("app.js", "text/javascript"), "/analysis.js": ("analysis.js", "text/javascript"), "/feature-worklet.js": ("feature-worklet.js", "text/javascript")}
-ASSETS.update({f"/{name}": (name, "text/javascript") for name in ("comparison.js", "comparison-ui.js", "comparison-worker.js")})
+ASSETS.update({f"/{name}": (name, "text/javascript") for name in ("comparison.js", "comparison-ui.js", "comparison-worker.js", "recording.js", "gestures.js", "take.js", "motion.js", "robot-ui.js")})
 
 
 class Bridge:
@@ -252,3 +252,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

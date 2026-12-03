@@ -1,37 +1,130 @@
 <!doctype html>
 <html lang="ja">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guitar Motion Lab — 演奏を動きにする実験室</title><link rel="stylesheet" href="style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guitar Motion Lab — 演奏からコマンドへ</title><link rel="stylesheet" href="style.css"></head>
 <body>
-<header><a class="brand" href="./">G3 <b>MOTION LAB</b></a><span class="tag">GRADUATION RESEARCH / PROTOTYPE</span><button id="emergency" class="danger">全停止 <kbd>Esc</kbd></button></header>
+<header><a class="brand" href="./">G3 <b>MOTION LAB</b></a><span class="tag">GRADUATION RESEARCH / PROTOTYPE</span></header>
 <main>
-<div class="intro"><p class="eyebrow">PLAY → ANALYZE → MOVE</p><h1>ギターの表情を、動きへ。</h1><p>強弱・アタック・リズムを解析し、車体の動きとの対応を比較する実験室。</p></div>
-<div class="flow"><span>01 ギター / デモ音源</span><span>→</span><span>02 音響特徴</span><span>→</span><span>03 動作ルール</span><span>→</span><span>04 シミュレーター</span></div>
-<div class="layout">
-<section class="panel controls"><h2><span class="step">01</span> 音を入力</h2><label for="device">音声入力デバイス</label><select id="device"><option value="">既定の入力（許可後に一覧を取得）</option></select><div class="buttons"><button id="start" class="primary">G3入力を開始</button><button id="stop" disabled>停止</button></div><button id="demo" class="wide">デモ演奏で試す</button><p class="small">G3がなくても、強弱のある120 BPMの合成音で動作を確認できます。</p><label for="channel">解析チャンネル</label><select id="channel"><option value="left">左（入力1）</option><option value="right">右（入力2）</option><option value="mix">左右の平均</option></select><p id="detail" class="small">G3をUSBでWindows PCに接続してください。</p><div class="divider"></div><h3>演奏をスピーカーで聴く</h3><button id="monitor" class="monitor" aria-pressed="false" disabled>スピーカー出力をオン</button><p id="outputStatus" class="output-status" role="status">出力オフ</p><div class="volume-label"><label for="volume">出力音量</label><output id="volumeValue" for="volume">20%</output></div><input id="volume" type="range" min="0" max="100" value="20"><p class="small">出力先はWindowsのサウンド設定で選びます。内蔵マイクではハウリングするため、入力はG3を選択してください。</p></section>
-<section class="panel signal"><div class="section-head"><h2><span class="step">02</span> 演奏の特徴</h2><span id="connection" class="badge">停止中</span></div><p id="status" role="status" aria-live="polite">G3入力かデモ演奏を開始してください。</p><div class="reading"><span id="level">−∞</span><small>dBFS / RMS</small></div><div class="meter" role="meter" aria-label="入力レベル" aria-valuemin="-90" aria-valuemax="0" aria-valuenow="-90"><div id="bar"></div></div><div class="scale" aria-hidden="true"><span>−90</span><span>−60</span><span>−30</span><span>0 dB</span></div><div class="metrics"><div><span>演奏の強さ</span><strong id="intensity">0<small> / 100</small></strong></div><div><span>アタック回数</span><strong id="attacks">0</strong></div><div><span>推定テンポ</span><strong id="bpm">—</strong><small id="tempoStatus">4回以上の安定した発音で推定</small></div><div><span>音の明るさ（重心）</span><strong id="centroid">—</strong><small>音程・感情の推定値ではありません</small></div></div><canvas id="wave" width="900" height="160" aria-label="入力音声の波形"></canvas></section>
-</div>
-<div class="research-layout">
-<section class="panel"><h2><span class="step">03</span> 音と動きの対応</h2><label for="profile">比較する動作ルール</label><select id="profile"><option value="volume">A / 強弱 → 前進のみ</option><option value="expression">B / 強弱・アタック・リズム → 前進＋旋回</option></select><p id="ruleHelp" class="small">音が大きいほど速く前進。無音では停止します。</p><div class="volume-label"><label for="maxSpeed">速度指令の上限</label><output id="maxSpeedValue">30%</output></div><input id="maxSpeed" type="range" min="0" max="60" value="30"><div class="volume-label"><label for="maxTurn">旋回指令の上限（ルールB）</label><output id="maxTurnValue">30%</output></div><input id="maxTurn" type="range" min="0" max="60" value="30"><details open><summary>入力感度と追従を調整</summary><div class="settings"><label for="gateDb">無音判定 dBFS<input id="gateDb" type="number" min="-90" max="-10" value="-55"></label><label for="fullDb">強く弾いた音 dBFS<input id="fullDb" type="number" min="-84" max="0" value="-15"></label><label for="attackDb">アタック感度 dB<input id="attackDb" type="number" min="3" max="20" value="6"></label><label for="smoothing">追従の時定数 秒<input id="smoothing" type="number" min="0.05" max="1" step="0.01" value="0.18"></label></div><button id="calibrate" disabled>無音を2秒測って設定</button><p id="configStatus" class="small" role="status">設定を変更するとUDP送信は停止します。</p></details><p class="small">最初はG3のエフェクトをバイパスして比較してください。ディレイやコンプレッサーは解析結果に影響します。</p></section>
-<section class="panel simulation"><div class="section-head"><h2><span class="step">04</span> 動きを見る</h2><span class="badge active">SIMULATION</span></div><p class="small">指令から計算した仮想走行です。実車の位置・速度ではありません。</p><canvas id="arena" width="900" height="520" aria-label="ギターに反応する仮想車体の走行軌跡"></canvas><div class="command-values"><div>前進指令<strong id="speed">0%</strong></div><div>旋回指令<strong id="turn">0%</strong></div><div>左 / 右車輪<strong id="wheels">0 / 0</strong></div></div><div class="buttons"><button id="resetPath">軌跡をリセット</button><button id="resumeMotion" hidden>動作を再開</button></div><p id="motionStatus" class="small" role="status">入力待ち</p><details><summary>UDP受信テスト / 将来のESP32接続</summary><p class="small">ローカルサーバーを通信先指定で起動すると利用できます。デモ演奏はPC内の受信テストにのみ送信できます。</p><p id="bridgeStatus" class="small">通信設定を確認中…</p><div class="buttons"><button id="arm" disabled>指令送信を開始</button><button id="disarm" disabled>送信を停止</button></div><p id="transportStatus" class="small" role="status">送信オフ</p></details></section>
-</div>
-<section class="panel experiment"><div class="section-head"><h2><span class="step">05</span> 比較実験を記録</h2><span id="logCount" class="badge">0 samples</span></div><p class="small">解析値・設定・生成指令を約20 Hzで記録。CSVで集計、JSONで実験条件を保存できます（最大10分相当）。</p><label for="experimentNote">実験条件・メモ</label><input id="experimentNote" type="text" maxlength="500" placeholder="例：ルールA / エフェクトなし / 8分音符 / 被験者01"><div class="buttons"><button id="logStart" disabled>実験記録を開始</button><button id="logStop" disabled>記録を終了</button><button id="exportCsv" disabled>CSVを保存</button><button id="exportJson" disabled>条件付きJSONを保存</button></div><p id="logStatus" class="small" role="status">まだ実験を記録していません。</p><p class="small">感情や印象の評価は、別途アンケート等で測定してください。このソフトは感情を自動判定しません。</p></section>
-<section class="panel comparison" aria-labelledby="comparisonTitle">
-<div class="section-head"><h2 id="comparisonTitle"><span class="step">06</span> 同じ演奏でA/B比較</h2><span class="badge">OFFLINE COMPARISON</span></div>
-<p class="small">録音ファイルを一度読み込み、同じ演奏・同じ入力設定で2つのルールを計算します。指令の平均は無音を含む全区間の時間平均です。</p>
-<div class="comparison-inputs"><div><label for="comparisonFile">音声ファイル（推奨WAV・25 MB / 120秒まで）</label><input id="comparisonFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg"><button id="compareDemo">合成デモを選ぶ</button></div><div><label for="comparisonNote">比較条件・メモ</label><input id="comparisonNote" type="text" maxlength="500" placeholder="例：同一フレーズ / エフェクトなし / テイク01"><p id="comparisonSource" class="small">音声ファイルか合成デモを選んでください。</p></div></div>
-<div class="buttons"><button id="compareStart" class="primary" disabled>同じ音源でA/B比較</button><button id="compareCancel" disabled>計算・読込を中止</button><button id="comparePlay" disabled>この音源で再生・シミュレーション</button></div>
-<p class="small">読み込み・比較の開始時はライブ入力とUDP送信を停止します。ファイルはPC内で処理されます。再生後は「スピーカー出力をオン」で音を聴けます。</p>
-<progress id="comparisonProgress" max="100" value="0" aria-label="A/B比較の進捗"></progress><p id="comparisonStatus" class="small" role="status" aria-live="polite">まだ比較していません。</p>
-<div id="comparisonResults" hidden>
-<p id="comparisonFacts" class="small"></p><p id="comparisonConditions" class="small"></p><p id="comparisonChanged" class="notice" hidden>表示中の結果は変更前の設定です。現在の設定で比較し直してください。</p>
-<div class="comparison-table"><table><caption>生成指令の比較（実車の速度・距離ではありません）</caption><thead><tr><th scope="col">指標</th><th scope="col">A / 強弱のみ</th><th scope="col">B / 表情を含む</th></tr></thead><tbody><tr><th scope="row">平均前進指令</th><td id="meanSpeedA"></td><td id="meanSpeedB"></td></tr><tr><th scope="row">平均旋回量（絶対値）</th><td id="meanTurnA"></td><td id="meanTurnB"></td></tr><tr><th scope="row">最大前進指令</th><td id="peakSpeedA"></td><td id="peakSpeedB"></td></tr><tr><th scope="row">停止指令の時間</th><td id="stoppedA"></td><td id="stoppedB"></td></tr></tbody></table></div>
-<p class="chart-legend"><span class="legend-a">━ A / 強弱のみ</span><span class="legend-b">┄ B / 表情を含む</span></p><div class="comparison-charts"><div><h3>前進指令の変化</h3><canvas id="compareSpeedChart" width="900" height="260" aria-label="同一演奏に対するルールAとBの前進指令"></canvas></div><div><h3>旋回指令の変化</h3><canvas id="compareTurnChart" width="900" height="260" aria-label="同一演奏に対するルールAとBの旋回指令"></canvas></div></div>
-<div class="volume-label"><label for="compareCursor">確認する時刻</label><output id="compareCursorValue" for="compareCursor">0.00 秒</output></div><input id="compareCursor" type="range" min="0" max="1" value="0" step="1"><p id="compareReadout" class="small"></p>
-<div class="buttons"><button id="compareCsv" disabled>比較CSVを保存</button><button id="compareJson" disabled>比較条件付きJSONを保存</button></div>
-<p class="small">一定間隔で計算した指令の比較です。実機の遅延・運動性能・感情の伝わりやすさは別途実験で評価してください。</p>
-</div></section>
+<div class="intro"><p class="eyebrow">PLAY → COMMAND → SERVO</p><h1>演奏の弾き方を、コマンドに。</h1><p>強弱・アタック・音程・音色の変化から奏法を判定し、割り当てたコマンド（A, B, C …）の動作コードをArduinoへ送ってサーボを動かします。</p></div>
 
-<section class="panel recording"><div><h2>演奏音の確認</h2><p class="small">最大10秒の録音・再生。実験ログとは別に保存できます。</p></div><div class="buttons"><button id="record" disabled>10秒録音</button><button id="recordStop" disabled>録音を終了</button><button id="useRecording" disabled>録音を比較に使う</button></div><p id="recordStatus" role="status" class="small">録音待機中</p><audio id="playback" controls hidden></audio><a id="download" hidden>録音を保存 ↓</a></section>
-<details><summary>使い方・解析の限界</summary><p>Windowsではこのフォルダーで <code>py server.py</code> を実行し、表示されたローカルアドレスをChromeまたはEdgeで開きます。まずデモ演奏でルールA/Bを比較し、その後G3入力に切り替えてください。</p><p>テンポは発音間隔からの簡易推定です。和音、速い連打、ディレイでは誤検出や倍・半テンポが発生します。音の明るさはスペクトル重心で、音程ではありません。左右平均は逆相で打ち消す場合があるため、初期値は左入力です。</p><p>全停止・入力切断・画面の非表示で動作と送信を止めます。通信先で350 ms以上更新がない場合も受信側で停止する設計です。基板とドライバーが未定のため、付属ESP32コードは指令受信の確認専用で、モーター駆動は行いません。</p></details>
-</main><footer>GUITAR MOTION LAB <span>音声はPC内で処理。UDP送信は動作指令のみ。</span></footer>
+<div class="layout">
+<section class="panel controls"><h2><span class="step">01</span> 音を入力</h2>
+<label for="device">音声入力デバイス</label><select id="device"><option value="">既定の入力（許可後に一覧を取得）</option></select>
+<div class="buttons"><button id="start" class="primary">G3入力を開始</button><button id="stop" disabled>停止</button></div>
+<button id="demo" class="wide">デモ演奏で試す</button>
+<p class="small">デモは16秒の合成音で「落ち着いた演奏 → 激しい演奏 → チョーキング → カッティング」を繰り返します。</p>
+<label for="channel">解析チャンネル</label><select id="channel"><option value="left">左（入力1）</option><option value="right">右（入力2）</option><option value="mix">左右の平均</option></select>
+<p id="detail" class="small">G3をUSBでWindows PCに接続してください。</p>
+<div class="divider"></div>
+<h3>演奏をスピーカーで聴く</h3><button id="monitor" class="monitor" aria-pressed="false" disabled>スピーカー出力をオン</button><p id="outputStatus" class="output-status" role="status">出力オフ</p>
+<div class="volume-label"><label for="volume">出力音量</label><output id="volumeValue" for="volume">20%</output></div><input id="volume" type="range" min="0" max="100" value="20">
+<p class="small">出力先はWindowsのサウンド設定で選べます。内蔵マイクの使用時はハウリングに注意し、G3入力またはヘッドホンを使用してください。</p></section>
+
+<section class="panel signal"><div class="section-head"><h2><span class="step">02</span> 演奏の特徴</h2><span id="connection" class="badge">停止中</span></div>
+<p id="status" role="status" aria-live="polite">G3入力かデモ演奏を開始してください。</p>
+<div class="reading"><span id="level">−∞</span><small>dBFS / RMS</small></div>
+<div class="meter" role="meter" aria-label="入力レベル" aria-valuemin="-90" aria-valuemax="0" aria-valuenow="-90"><div id="bar"></div></div>
+<div class="scale" aria-hidden="true"><span>−90</span><span>−60</span><span>−30</span><span>0 dB</span></div>
+<div class="metrics">
+<div><span>演奏の強さ</span><strong id="intensity">0<small> / 100</small></strong><small id="distortion">歪み: —</small></div>
+<div><span>アタック回数</span><strong id="attacks">0</strong><small id="onsetRate">— 回/秒</small></div>
+<div><span>推定テンポ</span><strong id="bpm">—</strong><small id="tempoStatus">4回以上の安定した発音で推定</small></div>
+<div><span>音程（単音）</span><strong id="pitch">—</strong><small id="pitchHz">和音・ノイズでは表示しません</small></div>
+<div><span>音程の明瞭さ</span><strong id="clarity">—</strong><small>低いほどノイズ・ミュート・和音寄り</small></div>
+<div><span>音の明るさ（重心）</span><strong id="centroid">—</strong><small>音程・感情の推定値ではありません</small></div>
+</div>
+<canvas id="wave" width="900" height="160" aria-label="入力音声の波形"></canvas></section>
+</div>
+
+<section class="panel command" aria-labelledby="commandTitle"><div class="section-head"><h2 id="commandTitle"><span class="step">03</span> コマンド判定</h2><span class="badge">LIVE</span></div>
+<div class="command-layout">
+<div>
+<div class="current" id="current" data-state="silence"><span class="current-letter" id="commandLetter">STOP</span><div><strong id="commandName">無音（停止）</strong><small id="commandReason">音を鳴らすと判定を始めます。</small></div></div>
+<div class="link-row"><label class="check"><input id="guitarLink03" type="checkbox"> この判定をArduinoへ送る</label><span id="linkStatus" class="link-status">送信オフ</span></div>
+<table class="gesture-table"><thead><tr><th scope="col">奏法</th><th scope="col">コマンド</th></tr></thead><tbody id="gestureRows"></tbody></table>
+<p class="small">優先順位：チョーキング ＞ カッティング ＞ 激しい ／ 落ち着いた。STOP 中は「送信開始の音量」（初期値 −42 dBFS）を超えるまでコマンドを出しません。短い無音（初期値0.4秒未満）では直前のコマンドを保ち、それより長い無音で STOP になります。</p>
+</div>
+<div>
+<canvas id="judgeRadar" class="radar" aria-label="判定マップ：中心が無音、外へ行くほど各奏法のスコアが高い。色の濃い帯に入るとその奏法と判定"></canvas>
+<p class="small radar-note">中心＝無音（STOP）。周りの輪は音量で、「送信開始の音量」まで満ちるとコマンドが始まります。点が外側の濃い帯（点線より外）に入ると、その奏法と判定されます。激しい／落ち着いたは同じ物差しの表と裏です。</p>
+<canvas id="liveTimeline" class="timeline" width="900" height="260" aria-label="直近10秒のコマンドと音量・音程の変化"></canvas>
+<div class="legend" id="legend"></div>
+<h3 class="log-title">コマンドの切り替え履歴</h3><ol id="commandLog" class="command-log"><li>まだありません</li></ol>
+</div>
+</div>
+<details id="tuning"><summary>判定の調整（しきい値）</summary>
+<div class="settings">
+<label>無音判定 dBFS<input id="gateDb" type="number" step="1" min="-90" max="-10"></label>
+<label>送信開始の音量 dBFS（これ以下ではコマンドを出さない）<input id="startDb" type="number" step="1" min="-90" max="0"></label>
+<label>強く弾いた音 dBFS<input id="fullDb" type="number" step="1" min="-80" max="0"></label>
+<label>チョーキング判定 セント<input id="bendCents" type="number" step="5" min="30" max="300"></label>
+<label>激しさのしきい値 0〜1<input id="intenseThreshold" type="number" step=".05" min=".2" max=".95"></label>
+<label>激しさに占める音量の重み 0〜1<input id="levelWeight" type="number" step=".05" min="0" max="1"></label>
+<label><input id="detectDistortion" type="checkbox"> 歪みを自動判定する（G3で歪みを使うときだけ）</label>
+<label>歪みON時の音量の重み 0〜1<input id="distortedLevelWeight" type="number" step=".05" min="0" max="1"></label>
+<label>カッティングのしきい値 0〜1<input id="cuttingThreshold" type="number" step=".05" min=".2" max="1"></label>
+<label>カッティングの減衰 dB<input id="cuttingDecayDb" type="number" step="1" min="3" max="40"></label>
+<label>切り替えの保持 秒<input id="switchHold" type="number" step=".05" min="0" max="2"></label>
+<label>STOPまでの無音 秒<input id="silenceHold" type="number" step=".05" min=".05" max="3"></label>
+</div>
+<div class="buttons"><button id="measureNoise">無音を2秒測って設定</button><button id="resetTuning">初期値に戻す</button></div>
+<p id="tuningStatus" class="small" role="status">100セント＝半音。設定とコマンドの割り当てはこのブラウザに保存されます。</p>
+</details>
+</section>
+
+<section class="panel robot" aria-labelledby="robotTitle"><div class="section-head"><h2 id="robotTitle"><span class="step">05</span> コマンドの動作とサーボ</h2><span id="serialBadge" class="badge">未接続</span></div>
+<p class="small">各コマンドに「動作コード」を書いておくと、そのコマンドが出たときにArduinoへ送られてサーボが動きます。ギターがなくても、下の仮入力でコマンドを出せます。Arduinoが未接続でもシミュレーターで確認できます。</p>
+<div class="robot-layout">
+<div class="editor">
+<div id="cmdTabs" class="cmd-tabs" role="tablist" aria-label="編集するコマンド"></div>
+<label id="motionCodeLabel" for="motionCode">コマンド A の動作コード</label>
+<textarea id="motionCode" rows="10" spellcheck="false" autocomplete="off"></textarea>
+<label class="check"><input id="motionLoop" type="checkbox"> コマンドが続く間くり返す（オフ＝1回だけ実行して最後の状態を保つ）</label>
+<p id="motionStatus" class="small" role="status"></p>
+<p class="small wire-label">Arduinoへ送る内容</p><code id="motionWire" class="wire">—</code>
+<div class="buttons"><button id="motionRun" class="primary">コマンド A を実行</button><button id="motionReset">このコマンドを初期値に戻す</button></div>
+<details><summary>動作コードの書き方</summary>
+<table class="syntax"><tbody>
+<tr><th scope="row"><code>角度 1 60 300</code></th><td>脚（角度サーボ）1を60°へ300ミリ秒かけて動かす。時間は省略可。動かしながら次の行へ進む</td></tr>
+<tr><th scope="row"><code>車輪 全部 50</code></th><td>走行サーボの速度 −100〜100（＋が前進）</td></tr>
+<tr><th scope="row"><code>待つ 200</code></th><td>200ミリ秒待つ</td></tr>
+<tr><th scope="row"><code>モード b</code></th><td>Arduinoのスケッチ axle_ver2 に入っている動き（キー操作と同じ b / w / s / z）を実行する。この1行だけで書く。b 4本で上下、w 対角ペアで前後、s 前傾・後傾（タイヤ同期）、z 前傾・後傾（車軸だけ）</td></tr>
+<tr><th scope="row"><code>1,4</code> / <code>全部</code></th><td>サーボ番号：1 左前、2 右前、3 左後、4 右後。並べて指定、または全部</td></tr>
+<tr><th scope="row"><code># メモ</code></th><td># から行末まではコメント。英語の angle / wheel / wait / all も使えます</td></tr>
+</tbody></table>
+<p class="small">1コマンドにつき展開後24命令まで。くり返す場合は「待つ」を合計50ミリ秒以上入れてください。STOPは走行サーボを止め、脚の角度はそのまま保ちます。</p>
+</details>
+</div>
+<div>
+<h3>コマンドを仮入力</h3>
+<div id="commandPad" class="command-pad"></div>
+<div class="running"><span id="runCommand" class="run-letter">STOP</span><span class="run-meta"><span id="runSource" class="small">停止中</span><span id="arduinoAck" class="ack">Arduino：未接続</span></span></div>
+<label for="sequence">連続入力（コマンドと秒数。Enterで実行）</label>
+<div class="sequence"><input id="sequence" type="text" value="C 3 A 2 B 1.5 D 2 STOP" autocomplete="off"><button id="sequenceRun">連続実行</button></div>
+<p id="sequenceStatus" class="small" role="status">例：<code>A 2 B 1 STOP</code> → Aを2秒、Bを1秒、そのあと停止。</p>
+<canvas id="robotSim" class="robot-sim" width="640" height="340" aria-label="サーボの状態と推定走行のシミュレーション"></canvas>
+<div id="servoReadout" class="servo-readout" aria-label="各サーボの角度と車輪速度"></div>
+<div class="buttons sim-buttons"><button id="simReset">走行位置をリセット</button></div>
+<div class="divider"></div>
+<h3>Arduino（USBシリアル）</h3>
+<div class="buttons serial-buttons"><button id="serialConnect">Arduinoに接続</button><button id="serialDisconnect" disabled>切断</button></div>
+<label class="check"><input id="guitarLink" type="checkbox"> ギターの判定コマンド（03）を自動で送る</label>
+<p id="serialStatus" class="small" role="status"></p>
+<div id="serialLog" class="serial-log" aria-label="シリアル通信ログ" aria-live="off"></div>
+</div>
+</div>
+</section>
+
+<section class="panel recording" aria-labelledby="recordTitle"><div><h2 id="recordTitle">演奏を録音</h2><p class="small">入力またはデモ演奏を開始してから録音できます（最大10分）。スピーカーの出力音量に関係なく入力音を録音します。</p></div><div class="buttons"><button id="record" disabled>録音を開始</button><button id="recordStop" disabled>録音を停止</button><button id="recordPlay" disabled>録音を再生</button></div><p id="recordStatus" class="small" role="status">録音待機中</p><audio id="playback" controls hidden></audio><a id="download" hidden>録音を保存 ↓</a></section>
+
+<section class="panel take" aria-labelledby="takeTitle"><div class="section-head"><h2 id="takeTitle"><span class="step">04</span> 演奏を通して確認</h2><span id="takeBadge" class="badge">未解析</span></div>
+<p class="small">録音・音声ファイル・デモを最後まで同じ判定にかけ、どの時点でどのコマンドが出るかを確認します。再生に合わせて現在のコマンドを表示します。</p>
+<div class="buttons take-sources"><button id="analyzeRecording" disabled>録音を解析</button><button id="analyzeDemo">デモ音源を解析</button><label class="file-button">音声ファイルを選ぶ<input id="takeFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"></label></div>
+<p id="takeStatus" class="small" role="status">解析する音源を選んでください。</p>
+<div id="takeResult" hidden>
+<div class="take-now"><div class="current small-current" id="takeCurrent" data-state="silence"><span class="current-letter" id="takeLetter">STOP</span><div><strong id="takeName">—</strong><small id="takeTime">0.00 秒</small></div></div><audio id="takeAudio" controls></audio></div>
+<canvas id="takeTimeline" class="timeline" width="900" height="260" aria-label="演奏全体のコマンドと音量・音程の変化。クリックでその位置から再生"></canvas>
+<div class="take-summary"><table><caption>コマンドごとの時間</caption><thead><tr><th scope="col">コマンド</th><th scope="col">奏法</th><th scope="col">秒</th><th scope="col">割合</th></tr></thead><tbody id="takeSummary"></tbody></table><div><p id="takeFacts" class="small"></p><a id="takeCsv" hidden>判定結果CSVを保存 ↓</a></div></div>
+</div>
+</section>
+</main><footer>GUITAR MOTION LAB <span>音声はPC内で解析します。</span></footer>
 <script type="module" src="app.js"></script></body></html>

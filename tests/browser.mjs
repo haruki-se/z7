@@ -1,134 +1,107 @@
-// Optional end-to-end test. Install Playwright and Chromium; see README.
+﻿// Optional: run server.py on port 18765 before this smoke test.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {readFile} from 'node:fs/promises';
-import {fileURLToPath} from 'node:url';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const root = fileURLToPath(new URL('../', import.meta.url));
-const python = process.env.PYTHON_COMMAND || 'python3';
-const receiver = spawn(python, ['robot_simulator.py', '--port', '19000'], {cwd: root});
-const server = spawn(python, ['server.py', '--port', '18765', '--robot-host', '127.0.0.1', '--robot-port', '19000'], {cwd: root});
-let browser;
+const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH || undefined,
+  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required']});
 try {
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('server startup timed out')), 10000);
-    server.stdout.on('data', chunk => { if (chunk.toString().includes('Guitar Motion Lab:')) { clearTimeout(timer); resolve(); } });
-    server.on('error', reject); server.on('exit', code => { if (code) reject(new Error(`server exit ${code}`)); });
-  });
-  browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']});
-  const page = await browser.newPage({viewport: {width: 1440, height: 1000}, acceptDownloads: true});
-  const errors = []; page.on('pageerror', error => errors.push(error.message));
-  page.on('dialog', dialog => dialog.accept());
+  const page = await browser.newPage({viewport: {width: 1280, height: 900}});
+  // Fake Web Serial port that answers like firmware/servo_runner, so the serial path is testable without hardware.
   await page.addInitScript(() => {
-    const Native = window.AudioContext;
-    window.AudioContext = class extends Native {
-      constructor(options) { super(options); window.testContext = this; window.testLatencyHint = options.latencyHint; }
-      createGain() { const gain = super.createGain(); window.testGain = gain; return gain; }
-    };
+    window.__sent = [];
+    const NL = String.fromCharCode(10);
+    let push;
+    const readable = new ReadableStream({start(c) { push = text => c.enqueue(new TextEncoder().encode(text)); }});
+    let buffer = '';
+    const writable = new WritableStream({write(chunk) {
+      buffer += new TextDecoder().decode(chunk);
+      for (let i; (i = buffer.indexOf(NL)) >= 0;) {
+        const line = buffer.slice(0, i); buffer = buffer.slice(i + 1);
+        if (line === 'HB') continue;
+        window.__sent.push(line);
+        if (line.startsWith('RUN ')) push(`OK RUN ${line.split(' ')[1]} ${line.split(' ').length - 3}` + NL);
+        if (line === 'STOP') push('OK STOP' + NL);
+      }
+    }});
+    const port = {open: async () => setTimeout(() => push('READY servo_runner 1' + NL), 100), close: async () => {}, readable, writable};
+    Object.defineProperty(navigator, 'serial', {value: {requestPort: async () => port, addEventListener() {}}});
   });
-  await page.goto('http://127.0.0.1:18765');
-  assert(await page.evaluate(() => [...document.querySelectorAll('input')].every(input => input.checkValidity())));
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto(process.env.TEST_URL || 'http://127.0.0.1:18765');
+  assert.equal(await page.locator('main section').count(), 6);
+  assert.equal(await page.textContent('#commandLetter'), 'STOP');
+
+  // 05: manual input drives the simulator; a broken program cannot be sent.
+  await page.click('#commandPad button[data-command="A"]');
+  assert.equal(await page.textContent('#runCommand'), 'A');
+  // A = モード b (the sketch's 4-leg bounce): the simulator previews it, 右前 goes to 150°.
+  await page.waitForFunction(() => document.querySelector('#simAngle1').textContent === '150°');
+  await page.click('#cmdTabs button[data-command="F"]');
+  await page.fill('#motionCode', '角度 9 90');
+  assert(await page.isDisabled('#motionRun'));
+  assert.match(await page.textContent('#motionStatus'), /1行目/);
+  await page.click('#motionReset');
+  assert(await page.isEnabled('#motionRun'));
+  await page.click('#serialConnect');
+  await page.waitForFunction(() => document.querySelector('#serialBadge').textContent === 'ARDUINO 接続中');
+  await page.click('#commandPad button[data-command="B"]');
+  await page.waitForFunction(() => window.__sent.includes('RUN B 1 Mw'));
+  await page.waitForFunction(() => document.querySelector('#serialLog').textContent.includes('OK RUN B'));
+  await page.waitForFunction(() => document.querySelector('#arduinoAck').textContent.includes('B を実行中'));
+  await page.fill('#sequence', 'C 0.3 D 0.3 STOP');
+  await page.press('#sequence', 'Enter');
+  await page.waitForFunction(() => window.__sent.at(-1) === 'STOP' && window.__sent.some(l => l.startsWith('RUN D')));
+  await page.check('#guitarLink03');
+  assert(await page.isChecked('#guitarLink'), '03 and 05 toggles stay in sync');
+  assert.match(await page.textContent('#linkStatus'), /送信中/);
+
+  // Live: the 16 s demo walks through every playing style.
   await page.click('#demo');
-  await page.waitForFunction(() => document.querySelector('#connection').textContent.includes('DEMO'));
-  await page.waitForFunction(() => Number(document.querySelector('#attacks').textContent) >= 5);
-  assert.match(await page.textContent('#bpm'), /\d+ BPM/);
-  assert.equal(await page.textContent('#turn'), '0%');
-  assert.equal(await page.evaluate(() => window.testLatencyHint), 'interactive');
-  assert.equal(await page.evaluate(() => window.testGain.gain.value), 0);
-  await page.click('#monitor'); await page.waitForTimeout(100);
-  assert(Math.abs(await page.evaluate(() => window.testGain.gain.value) - .2) < .01);
-  await page.locator('#volume').fill('35'); await page.locator('#volume').dispatchEvent('input');
-  await page.waitForTimeout(100); assert(Math.abs(await page.evaluate(() => window.testGain.gain.value) - .35) < .01);
-  const outputRms = await page.evaluate(async () => {
-    const analyser = window.testContext.createAnalyser(); window.testGain.connect(analyser);
-    const data = new Float32Array(analyser.fftSize); let maximum = 0;
-    for (let i = 0; i < 30; i++) {
-      await new Promise(r => setTimeout(r, 20)); analyser.getFloatTimeDomainData(data);
-      maximum = Math.max(maximum, Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length));
-    }
-    window.testGain.disconnect(analyser); return maximum;
+  await page.waitForFunction(() => Number(document.querySelector('#attacks').textContent) >= 3);
+  for (const name of ['落ち着いた演奏', '激しい演奏', 'チョーキング', 'カッティング'])
+    await page.waitForFunction(text => document.querySelector('#commandLog').textContent.includes(text), name, {timeout: 25000});
+  assert.match(await page.textContent('#commandLetter'), /^[A-H]$/);
+  const guitarSent = await page.evaluate(() => window.__sent.slice(-12).filter(l => l.startsWith('RUN')).map(l => l.split(' ')[1]));
+  for (const letter of ['A', 'B', 'D']) assert(guitarSent.includes(letter), `guitar link sent ${guitarSent}`);
+  await page.waitForFunction(() => /[A-D] を実行中/.test(document.querySelector('#arduinoAck').textContent));
+  await page.uncheck('#guitarLink03');
+  await page.waitForFunction(() => window.__sent.at(-1) === 'STOP', null, {timeout: 3000}).catch(async () => {
+    // the demo may already be in silence (STOP sent) — either way the robot must end stopped
+    assert.equal(await page.textContent('#runCommand'), 'STOP');
   });
-  assert(outputRms > .005, 'audible signal must reach the monitoring output');
-  await page.locator('#experimentNote').fill('ルール比較テスト / 合成120 BPM');
-  await page.click('#logStart'); await page.waitForTimeout(800);
-  await page.selectOption('#profile', 'expression');
-  await page.waitForFunction(() => document.querySelector('#turn').textContent !== '0%');
-  await page.waitForTimeout(500);
-  await page.locator('.simulation summary').click();
-  await page.click('#arm');
-  await page.waitForFunction(() => document.querySelector('#transportStatus').textContent.includes('SIM'));
-  const state = await page.evaluate(async () => (await fetch('/api/status')).json());
-  assert(state.active); assert.equal(state.receiver_mode, 'SIM');
-  await page.click('#record'); await page.waitForTimeout(1200); await page.click('#recordStop');
-  await page.waitForFunction(() => !document.querySelector('#playback').hidden);
-  assert(await page.evaluate(async () => (await (await fetch(document.querySelector('#playback').src)).blob()).size > 0));
-  await page.evaluate(() => document.querySelector('#playback').play());
-  await page.waitForFunction(() => document.querySelector('#monitor').getAttribute('aria-pressed') === 'false');
-  await page.click('#logStop');
-  const csvDownload = page.waitForEvent('download'); await page.click('#exportCsv');
-  const csv = await readFile(await (await csvDownload).path(), 'utf8');
-  assert(csv.includes('centroid_hz')); assert(csv.includes('"volume"')); assert(csv.includes('"expression"'));
-  const jsonDownload = page.waitForEvent('download'); await page.click('#exportJson');
-  const json = JSON.parse(await readFile(await (await jsonDownload).path(), 'utf8'));
-  assert(json.rows.length > 20); assert.equal(json.source, 'demo'); assert.equal(json.sampleRate, await page.evaluate(() => window.testContext.sampleRate));
-  assert(json.events.some(e => e.type === 'config_change')); assert(json.events.some(e => e.type === 'udp_arm'));
-  assert(json.rows.some(row => row.speed > 0)); assert(json.rows.some(row => row.turn !== 0));
+  assert.equal(await page.textContent('#runCommand'), 'STOP', 'link off stops the guitar command');
+
+  // Re-assigning a command is reflected immediately and persisted.
+  await page.selectOption('#assign-calm', 'E');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('guitar-motion-lab/gesture-config/v1')).assignments.calm), 'E');
+  await page.selectOption('#assign-calm', 'C');
+
+  // Record a short take and analyze it offline.
+  await page.click('#record'); await page.waitForTimeout(1500); await page.click('#recordStop');
+  await page.waitForFunction(() => !document.querySelector('#analyzeRecording').disabled);
+  await page.click('#analyzeRecording');
+  await page.waitForFunction(() => document.querySelector('#takeBadge').textContent === '解析済み');
+
+  // Demo take: all four styles must take up time in the summary.
+  await page.click('#analyzeDemo');
+  await page.waitForFunction(() => document.querySelector('#takeFacts').textContent.startsWith('デモ音源'));
+  const shares = await page.$$eval('#takeSummary tr', rows => rows.map(r => Number(r.children[2].textContent)));
+  assert(shares.slice(0, 4).every(v => v > 1), `summary: ${shares}`);
+  const box = await page.locator('#takeTimeline').boundingBox();
+  await page.locator('#takeTimeline').click({position: {x: 74 + (box.width - 84) * (9 / 16), y: 100}});
+  await page.waitForFunction(() => document.querySelector('#takeName').textContent === 'チョーキング');
+  assert(await page.getAttribute('#takeCsv', 'download'));
+  if (process.env.SCREENSHOT) await page.screenshot({path: process.env.SCREENSHOT, fullPage: true});
+
+  await page.click('#commandPad button[data-command="C"]');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => document.querySelector('#speed').textContent === '0%');
-  assert.equal(await page.getAttribute('#monitor', 'aria-pressed'), 'false');
-  await page.waitForTimeout(150); assert(!(await page.evaluate(async () => (await fetch('/api/status')).json())).active);
-  await page.click('#resumeMotion');
-  await page.locator('#fullDb').fill('-60'); await page.locator('#fullDb').dispatchEvent('input');
-  await page.click('#resumeMotion'); await page.waitForTimeout(150); assert.equal(await page.textContent('#speed'), '0%');
-  await page.locator('#fullDb').fill('-15'); await page.locator('#fullDb').dispatchEvent('input'); await page.click('#resumeMotion');
-  await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable: true, value: true}); document.dispatchEvent(new Event('visibilitychange')); });
-  await page.waitForFunction(() => document.querySelector('#speed').textContent === '0%');
-  await page.evaluate(() => { delete document.hidden; }); await page.click('#resumeMotion');
-  await page.locator('.simulation summary').click();
-  await page.mouse.move(0, 0); await page.screenshot({path: join(tmpdir(), 'guitar-motion-desktop.png'), fullPage: true});
-  await page.evaluate(() => window.testContext.suspend());
-  await page.waitForFunction(() => document.querySelector('#speed').textContent === '0%');
-  assert(await page.locator('#resumeMotion').isVisible());
-  await page.click('#resumeMotion');
-  await page.click('#stop'); await page.waitForFunction(() => window.testContext.state === 'closed');
-  await page.click('#start'); await page.waitForFunction(() => document.querySelector('#connection').textContent === 'LIVE INPUT');
-  await page.selectOption('#channel', 'right');
+  assert.equal(await page.textContent('#connection'), '停止中');
+  assert.equal(await page.textContent('#runCommand'), 'STOP');
+  assert.equal(await page.evaluate(() => window.__sent.at(-1)), 'STOP');
+  await page.click('#start');
+  await page.waitForFunction(() => document.querySelector('#connection').textContent === 'LIVE INPUT');
   await page.click('#stop');
-  await page.click('#compareDemo'); await page.click('#compareStart');
-  await page.waitForFunction(() => !document.querySelector('#comparisonResults').hidden);
-  assert.equal(await page.textContent('#meanTurnA'), '0.0%');
-  assert.notEqual(await page.textContent('#meanTurnB'), '0.0%');
-  await page.locator('#compareCursor').fill('20'); await page.locator('#compareCursor').dispatchEvent('input');
-  assert.equal(await page.textContent('#compareCursorValue'), '1.00 秒');
-  const comparisonDownload = page.waitForEvent('download'); await page.click('#compareJson');
-  const comparison = JSON.parse(await readFile(await (await comparisonDownload).path(), 'utf8'));
-  assert.equal(comparison.kind, 'rule-comparison'); assert.equal(comparison.source.durationSeconds, 8);
-  assert(comparison.summary.b.meanAbsTurn > 0);
-  await page.locator('#maxSpeed').fill('40'); await page.locator('#maxSpeed').dispatchEvent('input');
-  assert(await page.locator('#comparisonChanged').isVisible());
-  const rate = 48000, count = rate * 2, wav = Buffer.alloc(44 + count * 2);
-  wav.write('RIFF'); wav.writeUInt32LE(36 + count * 2, 4); wav.write('WAVEfmt ', 8);
-  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
-  wav.write('data', 36); wav.writeUInt32LE(count * 2, 40);
-  for (let i = 0; i < count; i++) wav.writeInt16LE(Math.round(12000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
-  await page.locator('#comparisonFile').setInputFiles({name: 'known-tone.wav', mimeType: 'audio/wav', buffer: wav});
-  await page.waitForFunction(() => !document.querySelector('#compareStart').disabled);
-  await page.click('#compareStart'); await page.waitForFunction(() => !document.querySelector('#comparisonResults').hidden);
-  const fileDownload = page.waitForEvent('download'); await page.click('#compareJson');
-  const fileResult = JSON.parse(await readFile(await (await fileDownload).path(), 'utf8'));
-  assert.equal(fileResult.source.name, 'known-tone.wav'); assert.equal(fileResult.source.encodedSha256.length, 64);
-  await page.click('#comparePlay'); await page.waitForFunction(() => document.querySelector('#connection').textContent === 'AUDIO FILE');
-  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('再生が終了'));
-  assert.equal(await page.textContent('#speed'), '0%');
-  console.log('PASS: offline demo/file A/B comparison, graph cursor, frozen settings, JSON source hash, file replay/end stop');
   await page.setViewportSize({width: 390, height: 844});
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.screenshot({path: join(tmpdir(), 'guitar-motion-mobile.png'), fullPage: true});
   assert.deepEqual(errors, []);
-  console.log(`PASS: demo DSP/BPM, two mappings, monitor/gain, UDP ACK, recording/playback, ${json.rows.length} experiment rows + metadata export, emergency stop, invalid config, hidden-page stop, live capture lifecycle, mobile layout, no JS errors`);
-} finally {
-  await browser?.close(); server.kill(); receiver.kill();
-}
+  console.log('browser smoke test passed');
+} finally { await browser.close(); }
