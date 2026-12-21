@@ -39,9 +39,12 @@ export function fft(re, im, inverse = false) {
 
 // Hann-windowed magnitude spectrum -> brightness (centroid) and noisiness (flatness).
 // Flatness = geometric / arithmetic mean of power in 80 Hz–8 kHz: ~0 for clear tones, larger for noise.
-// With `previous` (the logPower of the last frame) it also returns flux: the mean dB rise per bin in 80 Hz–8 kHz.
-// The floor 30 dB under the frame's mean power makes flux follow spectral shape, not loudness, so a new pick
-// shows up even when distortion keeps the level flat.
+// With `previous` (the bands of the last frame: {power, floor}) it also returns flux: the mean dB rise per bin in
+// 80 Hz–8 kHz. The floor 30 dB under the frame's mean power makes flux follow spectral shape, not loudness, so a new pick
+// shows up even when distortion keeps the level flat. Both frames are compared over one floor (the lower of their two):
+// with a floor per frame, a chord whose low notes beat in one bin (G2 98.5 Hz and B2 123.5 Hz share the 117 Hz bin
+// and beat every ~40 ms, two hops) moved the mean power, and with it every bin resting on the floor, by 3 dB every other
+// frame, which read as a strum about 7 times a second while the chord just rang (real THR II take, 2026-12-18).
 export function spectralFeatures(samples, sampleRate, previous = null) {
   const n = samples.length;
   const re = new Float64Array(n), im = new Float64Array(n);
@@ -54,18 +57,19 @@ export function spectralFeatures(samples, sampleRate, previous = null) {
     weight += magnitude; total += magnitude * k * sampleRate / n;
     if (k >= low && k <= high) { logSum += Math.log(power + 1e-12); powerSum += power + 1e-12; bins++; }
   }
-  const floor = powerSum / Math.max(1, bins) * 1e-3, logPower = new Float32Array(Math.max(0, high - low + 1));
+  const floor = powerSum / Math.max(1, bins) * 1e-3, power = new Float32Array(Math.max(0, high - low + 1));
   let flux = null;
-  for (let k = low; k <= high; k++) logPower[k - low] = 10 * Math.log10(re[k] * re[k] + im[k] * im[k] + floor + 1e-20);
-  if (previous?.length === logPower.length) {
+  for (let k = low; k <= high; k++) power[k - low] = re[k] * re[k] + im[k] * im[k];
+  if (previous?.power?.length === power.length) {
+    const common = Math.min(floor, previous.floor) + 1e-20;
     flux = 0;
-    for (let i = 0; i < logPower.length; i++) flux += Math.max(0, logPower[i] - previous[i]);
-    flux /= logPower.length;
+    for (let i = 0; i < power.length; i++) flux += Math.max(0, 10 * Math.log10((power[i] + common) / (previous.power[i] + common)));
+    flux /= power.length;
   }
   return {
     centroid: weight > 1e-8 ? total / weight : null,
     flatness: bins && powerSum > bins * 1e-11 ? Math.exp(logSum / bins) / (powerSum / bins) : null,
-    flux, logPower
+    flux, bands: {power, floor}
   };
 }
 export const spectralCentroid = (samples, sampleRate) => spectralFeatures(samples, sampleRate).centroid;
@@ -116,7 +120,55 @@ export function detectPitch(samples, sampleRate, minHz = 70, maxHz = 1400, thres
   return {f0: sampleRate / (best + shift), clarity: clamp(1 - cmnd[best], 0, 1)};
 }
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+// Chroma: how strong each of the 12 pitch classes is (C = 0 ... B = 11), for 06's chord detection (chord.js).
+// A chord needs every string's note, and the 2048-sample frame cannot separate the low strings (23 Hz bins at
+// 48 kHz; E2 82 Hz and F2 87 Hz are 5 Hz apart). So chroma looks at a longer stretch of the latest samples:
+// CHROMA_SECONDS rounded up to a power of two (8192 samples: 171 ms at 48 kHz, 186 ms at 44.1 kHz).
+// Spectral peaks between CHROMA_MIN_HZ and CHROMA_MAX_HZ count, each at its interpolated frequency (a parabola
+// through the log magnitudes), so a peak's pitch is exact although the bins are 6 Hz wide. A peak must be the
+// largest within 3 bins (this drops the Hann window's side lobes next to a strong peak) and within PEAK_RANGE_DB
+// of the strongest. Peaks over .4 semitone away from a note (noise, beating) are dropped.
+// Weight = sqrt(magnitude), so the loud low strings do not drown out the third on the upper strings.
+export const CHROMA_SECONDS = .16, CHROMA_MIN_HZ = 70, CHROMA_MAX_HZ = 2000;
+const PEAK_RANGE_DB = 40, PEAK_NEIGHBORS = 3, OFF_PITCH = .4;
+export const chromaSize = sampleRate => { let n = 1024; while (n < sampleRate * CHROMA_SECONDS) n *= 2; return n; };
+const hann = new Map();
+// samples: the latest chromaSize(sampleRate) samples. Returns 12 values summing to 1, or null without a peak.
+export function chroma(samples, sampleRate) {
+  const n = samples.length;
+  let window = hann.get(n);
+  if (!window) { window = Float64Array.from({length: n}, (_, i) => .5 * (1 - Math.cos(2 * Math.PI * i / (n - 1)))); hann.set(n, window); }
+  const re = new Float64Array(n), im = new Float64Array(n);
+  for (let i = 0; i < n; i++) re[i] = samples[i] * window[i];
+  fft(re, im);
+  const low = Math.max(PEAK_NEIGHBORS + 1, Math.floor(CHROMA_MIN_HZ * n / sampleRate));
+  const high = Math.min(n / 2 - PEAK_NEIGHBORS - 1, Math.ceil(CHROMA_MAX_HZ * n / sampleRate));
+  const magnitude = new Float64Array(high + PEAK_NEIGHBORS + 1);
+  let strongest = 0;
+  for (let k = low - PEAK_NEIGHBORS; k <= high + PEAK_NEIGHBORS; k++) {
+    magnitude[k] = Math.hypot(re[k], im[k]);
+    if (k >= low && k <= high) strongest = Math.max(strongest, magnitude[k]);
+  }
+  if (strongest <= 0) return null;
+  const floor = strongest * 10 ** (-PEAK_RANGE_DB / 20), out = new Array(12).fill(0);
+  let total = 0;
+  for (let k = low; k <= high; k++) {
+    const m = magnitude[k];
+    if (m < floor) continue;
+    let peak = true;
+    for (let j = 1; j <= PEAK_NEIGHBORS && peak; j++) peak = m > magnitude[k - j] && m >= magnitude[k + j];
+    if (!peak) continue;
+    const a = Math.log(magnitude[k - 1] + 1e-12), b = Math.log(m), c = Math.log(magnitude[k + 1] + 1e-12), denominator = a - 2 * b + c;
+    const shift = Math.abs(denominator) > 1e-12 ? clamp(.5 * (a - c) / denominator, -.5, .5) : 0;
+    const midi = 69 + 12 * Math.log2((k + shift) * sampleRate / n / 440), note = Math.round(midi);
+    if (Math.abs(midi - note) > OFF_PITCH) continue;
+    const weight = Math.sqrt(m);
+    out[(note % 12 + 12) % 12] += weight; total += weight;
+  }
+  return total > 0 ? out.map(v => v / total) : null;
+}
+
+export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export function noteName(frequency) {
   if (!frequency) return null;
   const midi = Math.round(69 + 12 * Math.log2(frequency / 440));
@@ -141,6 +193,45 @@ const DISTORTION_TAU = .3, DISTORTION_MIN_DB_OVER_GATE = 15;
 export const FLUX_ONSET_DB = 1.5, FLUX_OVER_MEDIAN = 2;
 const FLUX_HISTORY = 20; // ~0.5 s of frames
 
+// Tempo (BPM) also from strummed chords. A strum over a chord that is still ringing barely raises the level, so the
+// level attacks missed most of them (synthetic ringing strums: 8ths 3 of 32, 16ths 2 of 64) and BPM showed only for
+// separated notes. For the tempo only (not onsetCount, which the playing-style judgement uses), a strum is also
+// taken where the spectral flux rises past STRUM_FLUX_DB and STRUM_OVER_MEDIAN x the recent median: on synthetic
+// ringing strums the flux is 1.4-7.8 dB at a strum and about 0.05 between them.
+export const STRUM_FLUX_DB = 1, STRUM_OVER_MEDIAN = 2, STRUM_MAX_FALL_DB = 2;
+// A gentle strum reaches the six strings over ~0.15 s and its level goes on rising after the attack; the later strings
+// read as a second strum 0.11-0.13 s after it (real THR II take: 4 of 7 strums counted twice). So a strum found in the
+// spectrum only (no level attack) comes at least this long after the last strum: 16ths up to ~115 BPM.
+export const STRUM_MIN_INTERVAL = .13;
+// The tempo looks at the strums of the last TEMPO_WINDOW s (at least TEMPO_MIN_STRUMS, the last one within
+// TEMPO_HOLD s) and is shown between TEMPO_MIN_BPM and TEMPO_MAX_BPM.
+export const TEMPO_WINDOW = 6, TEMPO_MIN_STRUMS = 5, TEMPO_HOLD = 2, TEMPO_MIN_BPM = 60, TEMPO_MAX_BPM = 150, TEMPO_MIN_CONFIDENCE = .4;
+// Tempo from strum times, strumming patterns with rests included (D-DU-UDU): the grid that fits the strums is the
+// longest period (up to 1 s) whose phase coherence R = |mean e^(2 pi i t / T)| is close to the best one (every
+// strum lands on it; a shorter grid fits too, a longer one leaves strums between its lines and R drops). The beat is
+// that grid doubled until it is at most TEMPO_MAX_BPM (8ths at 100 -> 100, 16ths at 90 -> 90). Without accents an
+// 8th grid at 75 BPM is the same as quarters at 150: the tempo can read double or half.
+// Returns {bpm, confidence 0..1 (R over the chance level of n random times), grid s} or null.
+export function estimateTempo(times) {
+  if (times.length < TEMPO_MIN_STRUMS) return null;
+  const coherence = T => { let c = 0, s = 0; for (const t of times) { const a = 2 * Math.PI * t / T; c += Math.cos(a); s += Math.sin(a); } return Math.hypot(c, s) / times.length; };
+  const periods = [];
+  for (let T = .1; T <= 1; T *= 1.01) periods.push([T, coherence(T)]);
+  const best = Math.max(...periods.map(([, R]) => R)), chance = Math.min(.95, 2.1 / Math.sqrt(times.length));
+  // Strum times come in frames (~21 ms hop) and some strums are missed or doubled: 16ths at 90 BPM reach R ~0.78
+  // (exact times 0.98). Accepted while R is well above what n random times would give.
+  if ((best - chance) / (1 - chance) < TEMPO_MIN_CONFIDENCE) return null;
+  // The longest period near the best, refined to its local peak.
+  let i = periods.findLastIndex(([, R]) => R >= .9 * best);
+  while (i > 0 && periods[i - 1][1] > periods[i][1]) i--;
+  while (i < periods.length - 1 && periods[i + 1][1] > periods[i][1]) i++;
+  const [grid, R] = periods[i];
+  let bpm = 60 / grid;
+  while (bpm > TEMPO_MAX_BPM) bpm /= 2;
+  if (bpm < TEMPO_MIN_BPM) return null;
+  return {bpm, confidence: clamp((R - chance) / (1 - chance), 0, 1), grid};
+}
+
 export class FeatureExtractor {
   constructor(sampleRate) {
     this.sampleRate = sampleRate;
@@ -149,20 +240,30 @@ export class FeatureExtractor {
     this.onsets = [];
     this.onsetCount = 0;
     this.lastOnset = -Infinity;
+    this.strums = []; this.lastStrum = -Infinity; this.previousStrumFlux = 0; this.tempo = null;
     this.lastTime = null;
     this.distortion = 0; this.distorted = false;
     this.previousSpectrum = null; this.previousFlux = 0; this.recentFlux = [];
+    this.longWindow = new Float32Array(chromaSize(sampleRate)); // the latest samples, for chroma
+  }
+  // Frames overlap by half (the worklet and take.js both hop half a frame): the second half of each frame is new.
+  // The first frame is new as a whole.
+  remember(samples) {
+    const fresh = this.lastTime === null ? samples : samples.subarray(samples.length >> 1), keep = this.longWindow;
+    if (fresh.length >= keep.length) { keep.set(fresh.subarray(fresh.length - keep.length)); return; }
+    keep.copyWithin(0, fresh.length); keep.set(fresh, keep.length - fresh.length);
   }
   analyze(samples, time, gateDb = -55, attackDb = 6, detectDistortion = false) {
     let squares = 0, peak = 0;
     for (const v of samples) { squares += v * v; peak = Math.max(peak, Math.abs(v)); }
     const rms = Math.sqrt(squares / samples.length);
     const db = Math.max(-120, 20 * Math.log10(Math.max(rms, 1e-6)));
+    this.remember(samples);
     const dt = this.lastTime === null ? samples.length / 2 / this.sampleRate : clamp(time - this.lastTime, 0, .2);
     this.lastTime = time;
     const sounding = db > gateDb;
-    const spectrum = sounding ? spectralFeatures(samples, this.sampleRate, this.previousSpectrum) : {centroid: null, flatness: null, flux: null, logPower: null};
-    this.previousSpectrum = spectrum.logPower;
+    const spectrum = sounding ? spectralFeatures(samples, this.sampleRate, this.previousSpectrum) : {centroid: null, flatness: null, flux: null, bands: null};
+    this.previousSpectrum = spectrum.bands;
 
     if (!detectDistortion) { this.distortion = 0; this.distorted = false; }
     else if (sounding && spectrum.flatness !== null && db > gateDb + DISTORTION_MIN_DB_OVER_GATE) {
@@ -175,29 +276,30 @@ export class FeatureExtractor {
     const levelOnset = sounding && db - Math.min(...this.recentDb) >= attackDb && db - this.previousDb >= 3;
     const fluxOnset = this.distorted && sounding && flux >= fluxThreshold && this.previousFlux < fluxThreshold;
     const onset = (levelOnset || fluxOnset) && time - this.lastOnset > MIN_ONSET_INTERVAL;
+    const strumThreshold = Math.max(STRUM_FLUX_DB, STRUM_OVER_MEDIAN * (this.recentFlux.length ? median(this.recentFlux) : 0));
+    // Not while the level falls: a note cut off short splatters across the spectrum (the analysis.js demo's notes stop
+    // at 0.32 s and read as an extra strum after every note, giving 90 instead of 120 BPM).
+    const strumRise = sounding && flux >= strumThreshold && this.previousStrumFlux < strumThreshold && db >= this.previousDb - STRUM_MAX_FALL_DB;
+    this.previousStrumFlux = flux;
+    // A strum found in the spectrum only also waits STRUM_MIN_INTERVAL after the last one (see there).
+    const strum = (onset || strumRise && time - this.lastStrum > STRUM_MIN_INTERVAL) && time - this.lastStrum > MIN_ONSET_INTERVAL;
+    if (strum) {
+      this.lastStrum = time; this.strums.push(time);
+      while (time - this.strums[0] > TEMPO_WINDOW) this.strums.shift();
+      this.tempo = estimateTempo(this.strums);
+    }
     this.previousFlux = flux;
     if (sounding) { this.recentFlux.push(flux); if (this.recentFlux.length > FLUX_HISTORY) this.recentFlux.shift(); }
-    if (onset) {
-      if (time - this.lastOnset > 2) this.onsets = [];
-      this.lastOnset = time; this.onsets.push(time);
-      if (this.onsets.length > 9) this.onsets.shift();
-      this.onsetCount++;
-    }
+    if (onset) { this.lastOnset = time; this.onsetCount++; }
     this.recentDb.shift(); this.recentDb.push(db);
     this.previousDb = db;
-    let bpm = null, tempoConfidence = 0;
-    if (time - this.lastOnset <= 2 && this.onsets.length >= 4) {
-      const intervals = this.onsets.slice(1).map((t, i) => t - this.onsets[i]);
-      const interval = median(intervals);
-      const deviation = median(intervals.map(v => Math.abs(v - interval))) / interval;
-      if (interval >= .25 && interval <= 1.5 && deviation < .2) {
-        bpm = 60 / interval; tempoConfidence = clamp(1 - deviation * 5, 0, 1);
-      }
-    }
+    // Until 2026-12-18: the median interval of the last 9 level attacks (only evenly spaced notes gave a tempo).
+    if (time - this.lastStrum > TEMPO_HOLD) { this.tempo = null; this.strums = []; }
+    const bpm = this.tempo?.bpm ?? null, tempoConfidence = this.tempo?.confidence ?? 0;
     const pitch = sounding ? detectPitch(samples, this.sampleRate) : {f0: null, clarity: 0};
-    return {time, rms, db, peak, clipped: peak >= .98, onset, onsetCount: this.onsetCount, bpm, tempoConfidence,
+    return {time, rms, db, peak, clipped: peak >= .98, onset, onsetCount: this.onsetCount, strum, bpm, tempoConfidence,
       centroid: spectrum.centroid, flatness: spectrum.flatness, flux: spectrum.flux, distortion: this.distortion, distorted: this.distorted,
-      f0: pitch.f0, pitchClarity: pitch.clarity,
+      f0: pitch.f0, pitchClarity: pitch.clarity, chroma: sounding ? chroma(this.longWindow, this.sampleRate) : null,
       wave: Array.from({length: 128}, (_, i) => samples[Math.floor(i * samples.length / 128)])};
   }
 }
