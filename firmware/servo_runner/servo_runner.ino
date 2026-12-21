@@ -4,7 +4,7 @@
  *
  * Lines from the PC (one per line, '\n'):
  *   HELLO                                  -> "READY servo_runner 1"
- *   RUN <A-H> <loop 0|1> <tokens...>       -> "OK RUN <letter> <ops>"  / "ERR <reason>"
+ *   RUN <A-Z> <loop 0|1> <tokens...>       -> "OK RUN <letter> <ops>"  / "ERR <reason>"
  *       A<n|*>:<deg>[:<ms>]  angle servo -> deg (0-180), linear ramp over ms, does not wait
  *       W<n|*>:<speed>       wheel servo speed -100..100 (+ = forward after WHEEL_INVERT)
  *       D<ms>                wait
@@ -118,7 +118,7 @@ bool parseToken(const char *t, Op &op) {
 void handleRun(char *rest) {
   char *save = nullptr;
   char *cmd = strtok_r(rest, " ", &save), *loopText = strtok_r(nullptr, " ", &save);
-  if (!cmd || strlen(cmd) != 1 || cmd[0] < 'A' || cmd[0] > 'H' || !loopText || (strcmp(loopText, "0") && strcmp(loopText, "1"))) {
+  if (!cmd || strlen(cmd) != 1 || cmd[0] < 'A' || cmd[0] > 'Z' || !loopText || (strcmp(loopText, "0") && strcmp(loopText, "1"))) {
     Serial.println(F("ERR RUN format")); return;
   }
   Op parsed[MAX_OPS]; uint8_t count = 0; uint32_t waitSum = 0;

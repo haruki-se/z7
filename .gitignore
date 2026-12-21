@@ -3,3 +3,4 @@ __pycache__/
 node_modules/
 firmware/g3_receiver/config.h
 experiments/
+firmware/axle_ver2/config.h
