@@ -1,11 +1,14 @@
 """PC-only UDP receiver. No motor or GPIO access."""
 import argparse
 import socket
+import sys
 import time
 from protocol import Receiver
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=9000)
     args = parser.parse_args()

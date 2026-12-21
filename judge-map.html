@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f2f2f7">
+<title>判定マップ · Z7B</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="jm" data-live="false">
+<header class="jm-bar">
+  <span class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand-name">Z7B</span></span>
+  <h1 class="jm-title">判定マップ</h1>
+  <span class="badge" id="jmStatus">停止中</span>
+</header>
+<main class="jm-main">
+  <div class="current" id="jmCurrent" data-state="silence">
+    <span class="current-label" aria-hidden="true">Now</span>
+    <span class="current-letter" id="jmLetter">STOP</span>
+    <div class="current-text"><strong id="jmName">無音（停止）</strong><small id="jmReason">入力またはデモ演奏を待っています。</small></div>
+  </div>
+  <div class="jm-map">
+    <canvas id="jmCanvas" class="radar" aria-label="判定マップ：中心が無音、外へ行くほど各奏法のスコアが高い。色の濃い帯に入るとその奏法と判定。点線をドラッグするとしきい値が変わる"></canvas>
+    <p class="jm-wait" id="jmWait"><strong>開始を待っています</strong><span>元のタブでデモ演奏か G3 入力を始めると、ここに判定マップが出ます。</span></p>
+  </div>
+  <div class="jm-meter" id="jmMeter" data-body="false" role="meter" aria-label="盛り上がり" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <span class="jm-meter-label" id="jmMeterLabel">盛り上がり（テンポ）</span>
+    <div class="jm-meter-track" aria-hidden="true">
+      <div class="jm-meter-fill" id="jmMeterFill"></div>
+      <i class="jm-meter-mark on" id="jmMeterOn"></i><i class="jm-meter-mark off" id="jmMeterOff"></i>
+    </div>
+    <strong class="jm-meter-value" id="jmMeterValue">—</strong>
+    <small class="jm-meter-parts" id="jmMeterParts">回/秒</small>
+    <div class="jm-meter-hold" aria-hidden="true"><div id="jmMeterHold"></div></div>
+    <small class="jm-meter-state" id="jmMeterState">ふつう</small>
+    <label class="jm-knob"><span>100になる音量<output id="jmKnobValue" for="jmKnob">—</output></span>
+      <input id="jmKnob" type="range" min="-60" max="0" step="1" value="-15" disabled aria-label="強く弾いた音（演奏の強さが100になる音量）dBFS。元のタブの設定に保存される"></label>
+  </div>
+</main>
+<p class="jm-note small">中心＝無音（STOP）。周りの輪は音量で、「送信開始の音量」まで満ちるとコマンドが始まります。点が外側の濃い帯（点線より外）に入ると、その奏法と判定されます。激しい／落ち着いたは同じ物差しの表と裏です。点線の太いつまみをドラッグすると、そのしきい値を変えられます（元のタブの設定に保存されます）。盛り上がりメーターは炎の高さがテンポ（直近1.5秒に弾いた回数。コードのストロークも数えます）で、線は今の奏法の境目です。実線を1秒超え続けると盛り上がり（ボディ揺らし）になって炎が燃え上がり、点線を0.5秒下回ると元に戻ります。</p>
+<script type="module" src="judge-map-view.js"></script>
+</body>
+</html>
