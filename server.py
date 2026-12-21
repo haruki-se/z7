@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import secrets
 import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,8 +14,8 @@ from urllib.parse import urlsplit
 from protocol import WATCHDOG_SECONDS
 
 ROOT = Path(__file__).resolve().parent
-ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css"), "/app.js": ("app.js", "text/javascript"), "/analysis.js": ("analysis.js", "text/javascript"), "/feature-worklet.js": ("feature-worklet.js", "text/javascript")}
-ASSETS.update({f"/{name}": (name, "text/javascript") for name in ("comparison.js", "comparison-ui.js", "comparison-worker.js", "recording.js", "gestures.js", "take.js", "motion.js", "robot-ui.js", "clock.js", "clock-worker.js")})
+ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css"), "/app.js": ("app.js", "text/javascript"), "/analysis.js": ("analysis.js", "text/javascript"), "/feature-worklet.js": ("feature-worklet.js", "text/javascript"), "/judge-map.html": ("judge-map.html", "text/html; charset=utf-8")}
+ASSETS.update({f"/{name}": (name, "text/javascript") for name in ("comparison.js", "comparison-ui.js", "comparison-worker.js", "recording.js", "gestures.js", "take.js", "motion.js", "robot-ui.js", "motion-groups.js", "clock.js", "clock-worker.js", "judge-map.js", "judge-map-view.js", "chord.js", "chord-ui.js", "chord-demo.js", "chord-shapes.js", "chord-game.js", "chord-game-ui.js", "diagram.js")})
 
 
 class Bridge:
@@ -26,7 +27,7 @@ class Bridge:
             self.sock.bind(("0.0.0.0", 0))
             self.sock.setblocking(False)
         self.lock = threading.RLock()
-        self.closed = threading.Event()
+        self.closed = threading.Event()  
         self.active = False
         self.token = self.session = None
         self.wire_seq = 0
@@ -222,6 +223,8 @@ def make_server(port=8000, bridge=None):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--robot-host", help="UDP受信機のIPv4アドレス。未指定ならシミュレーターのみ。")

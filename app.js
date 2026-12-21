@@ -1,20 +1,33 @@
 import {encodeWav} from './recording.js';
 import {clamp, noteName} from './analysis.js';
-import {GESTURES, SILENCE, COMMAND_LETTERS, DEFAULT_GESTURE_CONFIG, PlayingClassifier, makeGestureDemo, validateGestureConfig} from './gestures.js';
+import {BODY_RATE_KEYS, GESTURES, SILENCE, COMMAND_LETTERS, DEFAULT_GESTURE_CONFIG, DROPPED_GESTURES, DROPPED_SETTINGS, FULL_MIN_RANGE, GESTURE_DEMO_SECONDS, PlayingClassifier, fullDbFromPlaying, makeGestureDemo, validateGestureConfig} from './gestures.js';
 import {analyzeTake, takeCsv} from './take.js';
+import {keptCommand} from './motion.js';
 import {selectChannel} from './comparison.js';
 import {initRobot} from './robot-ui.js';
+import {initChord} from './chord-ui.js';
 import {every} from './clock.js';
+import {MOTION_GROUPS, groupOf} from './motion-groups.js';
+import {JUDGE_CHANNEL, readTheme} from './judge-map.js';
 const $ = id => document.getElementById(id);
-const STORAGE_KEY = 'guitar-motion-lab/gesture-config/v1';
+const STORAGE_KEY = 'guitar-motion-lab/gesture-config/v3';
+// v2 = commands of the motion set before 2026-12-18: a kept motion moves to its new letter (motion.js keptCommand),
+// a removed one takes the style's new default.
+const V2_STORAGE_KEY = 'guitar-motion-lab/gesture-config/v2';
+function renewAssignments(saved, defaults) {
+  return saved && Object.fromEntries(Object.entries(saved).map(([style, old]) => [style, keptCommand(old) ?? defaults[style] ?? old]));
+}
 const ATTACK_DB = 6, LIVE_SECONDS = 10;
 const STYLE = Object.fromEntries([...GESTURES, SILENCE].map(g => [g.id, g]));
+const THEME = readTheme();
+const judgeChannel = new BroadcastChannel(JUDGE_CHANNEL); // frames for the map tab, see sendToJudgeMap
+const font = (size, weight = 400, family = THEME.sans) => `${weight} ${size}px ${family}`;
 let settings = loadSettings();
 const classifier = new PlayingClassifier(settings);
-let decision = null, history = [], commandLog = [], noiseProbe = null;
+let decision = null, history = [], commandLog = [], noiseProbe = null, fullProbe = null;
 let lastRecording = null, take = null, takeUrl = null;
 const robot = initRobot();
-const GESTURE_NAMES = Object.fromEntries(GESTURES.map(g => [g.id, g.name]));
+let chord = null; // 06 コードで動かす (initChord below)
 let session = null, feature = null, receivedAt = 0;
 let monitoring = false;
 let recorder = null, recordingUrl = null, recordingTimer = null, recordingId = 0;
@@ -97,9 +110,10 @@ async function devices() {
 function stopAudio(reason = '入力またはデモ演奏を開始してください。') {
   finishRecording(); $('record').disabled = true;
   monitoring = false; updateMonitor(); $('monitor').disabled = true;
-  const old = session; session = null; feature = null; noiseProbe = null;
+  const old = session; session = null; feature = null; noiseProbe = null; fullProbe = null; $('measureFull').disabled = false;
   classifier.reset(); decision = null; history = [];
   robot.fromGuitar('STOP'); // only acts when the guitar link is on
+  chord?.reset();
   if (old) {
     old.input?.getTracks().forEach(track => track.stop());
     if (old.mode === 'demo') { try { old.source?.stop(); } catch {} }
@@ -110,8 +124,11 @@ function stopAudio(reason = '入力またはデモ演奏を開始してくださ
   message('connection', '停止中'); $('connection').classList.remove('active');
   message('detail', 'G3をUSBで接続し、入力デバイスを選んでください。');
   message('status', reason); renderFeatures();
+  judgeChannel.postMessage({type: 'stop'});
 }
-async function startAudio(mode) {
+// demo: {make(sampleRate) -> Float32Array, label, monitor} for another demo than the 01 one (06's demos), or null;
+// monitor: turn the speaker output on, so the demo is heard.
+async function startAudio(mode, demo = null) {
   stopAudio(); let s;
   try {
     s = {mode, context: new AudioContext({latencyHint: 'interactive'}), ready: false}; session = s;
@@ -128,10 +145,11 @@ async function startAudio(mode) {
       await devices().catch(() => {}); if (session !== s) return;
       if (track.getSettings().deviceId) $('device').value = track.getSettings().deviceId;
     } else {
-      const buffer = s.context.createBuffer(1, s.context.sampleRate * 16, s.context.sampleRate);
-      buffer.copyToChannel(makeGestureDemo(s.context.sampleRate), 0);
+      const samples = demo ? demo.make(s.context.sampleRate) : makeGestureDemo(s.context.sampleRate);
+      const buffer = s.context.createBuffer(1, samples.length, s.context.sampleRate);
+      buffer.copyToChannel(samples, 0);
       s.source = s.context.createBufferSource(); s.source.buffer = buffer; s.source.loop = true;
-      s.device = '合成デモ音源（落ち着いた → 激しい → チョーキング → カッティング）';
+      s.device = demo?.label ?? '合成デモ音源（落ち着いた1 → 激しい → カッティング → 落ち着いた2）';
     }
     await s.context.audioWorklet.addModule('./feature-worklet.js'); if (session !== s) return;
     s.worklet = new AudioWorkletNode(s.context, 'guitar-features');
@@ -145,6 +163,7 @@ async function startAudio(mode) {
 
     if (mode === 'demo') s.source.start(); s.ready = true;
     $('monitor').disabled = false;
+    if (demo?.monitor) { monitoring = true; updateMonitor(); }
     $('record').disabled = !!recorder;
 
     message('connection', mode === 'live' ? 'LIVE INPUT' : 'DEMO'); $('connection').classList.add('active');
@@ -166,9 +185,10 @@ function renderFeatures() {
   const f = feature;
   $('level').textContent = f && f.db > -120 ? f.db.toFixed(1) : '−∞';
   $('bar').style.width = `${f ? clamp((f.db + 90) / 90 * 100, 0, 100) : 0}%`;
-  $('bar').style.background = f?.clipped ? '#ff977f' : '#428577';
+  $('bar').style.background = f?.clipped ? THEME.danger : THEME.signal;
   document.querySelector('.meter').setAttribute('aria-valuenow', String(f ? clamp(f.db, -90, 0) : -90));
-  $('intensity').innerHTML = `${Math.round(f ? clamp((f.db - settings.gateDb) / (settings.fullDb - settings.gateDb), 0, 1) * 100 : 0)}<small> / 100</small>`;
+  // The strength the judgement uses (loudness over ~0.2 s, 100 at 強く弾いた音), not the level of this frame.
+  $('intensity').innerHTML = `${Math.round(f && decision ? decision.metrics.intensity * 100 : 0)}<small> / 100</small>`;
   $('distortion').textContent = !settings.detectDistortion ? '歪み対応: OFF' : !f ? '歪み: —' : f.distorted ? `歪み: ON（音量の重み ${settings.distortedLevelWeight}）` : `歪み: OFF（音量の重み ${settings.levelWeight}）`;
   $('onsetRate').textContent = decision ? `直近1.5秒 ${decision.metrics.onsetRate.toFixed(1)} 回/秒` : '— 回/秒';
   const clear = f?.f0 && f.pitchClarity >= .85;
@@ -177,11 +197,14 @@ function renderFeatures() {
   $('clarity').textContent = f?.f0 ? `${Math.round(f.pitchClarity * 100)}%` : '—';
   $('attacks').textContent = f?.onsetCount || 0;
   $('bpm').textContent = f?.bpm ? `${Math.round(f.bpm)} BPM` : '—';
-  $('tempoStatus').textContent = f?.bpm ? `発音間隔の安定度 ${Math.round(f.tempoConfidence * 100)}%` : '4回以上の安定した発音で推定';
+  $('tempoStatus').textContent = f?.bpm ? `拍への揃い ${Math.round(f.tempoConfidence * 100)}%` : 'コードのストロークか単音を5回以上、一定のリズムで弾くと推定';
   $('centroid').textContent = f?.centroid ? `${Math.round(f.centroid)} Hz` : '—';
-  if (session?.ready) message('status', !isFresh() ? '新しい音声を待っています。' : f?.clipped ? '入力が上限付近です。G3の出力を下げてください。' : f.db <= settings.gateDb ? '入力待ち · 音を鳴らしてください' : decision?.state === SILENCE.id && f.db <= settings.startDb ? `音量が小さいため送信しません（${settings.startDb} dBFSを超えると開始）` : '信号を解析中 · 演奏の特徴を表示しています');
-  const canvas = $('wave'), pen = canvas.getContext('2d'); pen.clearRect(0, 0, canvas.width, canvas.height);
-  if (f) { pen.strokeStyle = '#428577'; pen.lineWidth = 2; pen.beginPath(); f.wave.forEach((v, i) => { const x = i / (f.wave.length - 1) * canvas.width, y = canvas.height / 2 - v * canvas.height * .45; i ? pen.lineTo(x, y) : pen.moveTo(x, y); }); pen.stroke(); }
+  if (session?.ready && !fullProbe) message('status', !isFresh() ? '新しい音声を待っています。' : f?.clipped ? '入力が上限付近です。G3の出力を下げてください。' : f.db <= settings.gateDb ? '入力待ち · 音を鳴らしてください' : decision?.state === SILENCE.id && f.db <= settings.startDb ? `音量が小さいため送信しません（${settings.startDb} dBFSを超えると開始）` : '信号を解析中 · 演奏の特徴を表示しています');
+  const canvas = $('wave'), dpr = window.devicePixelRatio || 1, w = canvas.clientWidth || 900, h = canvas.clientHeight || 160;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  const pen = canvas.getContext('2d'); pen.setTransform(dpr, 0, 0, dpr, 0, 0); pen.clearRect(0, 0, w, h);
+  pen.strokeStyle = THEME.line; pen.lineWidth = 1; pen.beginPath(); pen.moveTo(0, h / 2); pen.lineTo(w, h / 2); pen.stroke();
+  if (f) { pen.strokeStyle = f.clipped ? THEME.danger : THEME.ink; pen.lineWidth = 1.5; pen.lineJoin = 'round'; pen.beginPath(); f.wave.forEach((v, i) => { const x = i / (f.wave.length - 1) * w, y = h / 2 - v * h * .45; i ? pen.lineTo(x, y) : pen.moveTo(x, y); }); pen.stroke(); }
 }
 
 setInterval(() => { renderFeatures(); renderCommand(); }, 50); stopAudio();
@@ -189,37 +212,85 @@ setInterval(() => { renderFeatures(); renderCommand(); }, 50); stopAudio();
 // ---------- 03 コマンド判定（ライブ） ----------
 function loadSettings() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    const merged = {...DEFAULT_GESTURE_CONFIG, ...saved, assignments: {...DEFAULT_GESTURE_CONFIG.assignments, ...saved?.assignments}};
+    let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    if (!saved && (saved = JSON.parse(localStorage.getItem(V2_STORAGE_KEY) || 'null')))
+      saved = {...saved, assignments: renewAssignments(saved.assignments, DEFAULT_GESTURE_CONFIG.assignments),
+        bodyAssignments: renewAssignments(saved.bodyAssignments, DEFAULT_GESTURE_CONFIG.bodyAssignments)};
+    const merged = {...DEFAULT_GESTURE_CONFIG, ...saved, assignments: {...DEFAULT_GESTURE_CONFIG.assignments, ...saved?.assignments},
+      bodyAssignments: {...DEFAULT_GESTURE_CONFIG.bodyAssignments, ...saved?.bodyAssignments}};
     // Settings saved before startDb existed: keep it inside gateDb..fullDb.
     if (saved && saved.startDb === undefined) merged.startDb = clamp(DEFAULT_GESTURE_CONFIG.startDb, merged.gateDb, merged.fullDb);
+    // Saved before styles could be switched off: judge them all. Unknown ids are dropped, and at least one stays on.
+    const enabled = GESTURES.map(g => g.id).filter(id => !Array.isArray(saved?.enabled) || saved.enabled.includes(id));
+    merged.enabled = enabled.length ? enabled : [...DEFAULT_GESTURE_CONFIG.enabled];
+    // Saved while bridge mute was a style (until 2026-12-17): drop its setting and commands.
+    delete merged.muteDecayDb; delete merged.assignments.mute; delete merged.bodyAssignments.mute;
+    // Saved while bend, slide down, long tone and vibrato were styles (until 2026-12-18): drop their settings and commands.
+    for (const key of DROPPED_SETTINGS) delete merged[key];
+    for (const id of DROPPED_GESTURES) { delete merged.assignments[id]; delete merged.bodyAssignments[id]; }
+    // Saved before 盛り上がり came from the tempo with a line per style (2026-12-18): one 0-1 line (bodyLevel) for
+    // all styles, and a style split that mixed volume and speed. The split now uses the volume alone, so its old
+    // weight and threshold no longer mean the same: they go back to the defaults.
+    if (saved && saved.intenseBodyRate === undefined) {
+      delete merged.bodyLevel;
+      for (const key of ['levelWeight', 'intenseThreshold', 'quietThreshold']) merged[key] = DEFAULT_GESTURE_CONFIG[key];
+    }
+    // The cutting line's first default (4 per second, a few hours on 2026-12-18) moves to the new one (7: 8ths at 200 BPM).
+    if (saved?.cuttingBodyRate === 4) merged.cuttingBodyRate = DEFAULT_GESTURE_CONFIG.cuttingBodyRate;
     if (saved && validateGestureConfig(merged)) return merged;
   } catch {}
-  return {...DEFAULT_GESTURE_CONFIG, assignments: {...DEFAULT_GESTURE_CONFIG.assignments}};
+  return defaultSettings();
 }
+function defaultSettings() { return {...DEFAULT_GESTURE_CONFIG, assignments: {...DEFAULT_GESTURE_CONFIG.assignments}, bodyAssignments: {...DEFAULT_GESTURE_CONFIG.bodyAssignments}, enabled: [...DEFAULT_GESTURE_CONFIG.enabled]}; }
 function applySettings(next, note) {
   if (!validateGestureConfig(next)) { message('tuningStatus', '値が範囲外です。無音判定 ≦ 送信開始 ≦ 強く弾いた音 とし、強く弾いた音は無音判定より6 dB以上大きくしてください。'); return false; }
   settings = next; classifier.config = settings;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch {}
   session?.worklet?.port.postMessage(workletSettings());
-  robot.setLabels(settings.assignments, GESTURE_NAMES);
+  robot.setStyles(GESTURES, settings.assignments, settings.bodyAssignments);
   if (take) { $('takeBadge').textContent = '設定変更あり・再解析で反映'; $('takeBadge').classList.remove('active'); }
   if (note) message('tuningStatus', note);
   return true;
 }
 function workletSettings() { return {channel: $('channel').value, gateDb: settings.gateDb, attackDb: ATTACK_DB, detectDistortion: settings.detectDistortion}; }
-const TUNING = ['gateDb', 'startDb', 'fullDb', 'bendCents', 'intenseThreshold', 'levelWeight', 'distortedLevelWeight', 'cuttingThreshold', 'cuttingDecayDb', 'switchHold', 'silenceHold'];
+const TUNING = ['gateDb', 'startDb', 'fullDb', 'intenseThreshold', 'quietThreshold', 'levelWeight', 'distortedLevelWeight', 'cuttingThreshold', 'cuttingDecayDb', 'cuttingRhythmWeight', 'switchHold', 'silenceHold', ...BODY_RATE_KEYS];
 function fillTuning() {
   for (const id of TUNING) { $(id).value = settings[id]; $(id).removeAttribute('aria-invalid'); }
-  for (const g of GESTURES) $(`assign-${g.id}`).value = settings.assignments[g.id];
+  for (const g of GESTURES) { $(`assign-${g.id}`).value = settings.assignments[g.id]; $(`assign-body-${g.id}`).value = settings.bodyAssignments[g.id]; }
   $('detectDistortion').checked = settings.detectDistortion;
+  fillFullKnob();
+  renderJudged();
 }
+// 判定する奏法: a switch per style (like 06's コードの種類); at least one stays on. Off rows of the table are dimmed.
+function renderJudged() {
+  const on = settings.enabled;
+  // A grouped style (05 motion groups on) shows ? : its motion is picked at random.
+  const grouped = robot.groups().on;
+  $('judgeStyles').innerHTML = GESTURES.map(g => `<label class="accept-chip" style="--chip:${g.color}"><input type="checkbox" value="${g.id}"
+    ${on.includes(g.id) ? 'checked' : ''} ${on.length === 1 && on.includes(g.id) ? 'disabled' : ''}><b>${grouped && groupOf(g.id) ? '?' : settings.assignments[g.id]}</b>${g.name}</label>`).join('');
+  for (const g of GESTURES) $(`assign-${g.id}`).closest('tr').classList.toggle('off', !on.includes(g.id));
+  $('judgeStylesNote').textContent = on.length === GESTURES.length ? 'すべての奏法を判定しています。' : 'オフの奏法は判定しません。オンの奏法のどれにも当てはまらない音は STOP です。';
+}
+$('judgeStyles').onchange = e => {
+  const style = GESTURES.find(g => g.id === e.target.value), enabled = GESTURES.map(g => g.id).filter(id => id === style.id ? e.target.checked : settings.enabled.includes(id));
+  if (enabled.length && applySettings({...settings, enabled}, `${style.name}を${e.target.checked ? '判定する' : '判定しない'}ようにしました。`)) renderJudged();
+};
 $('detectDistortion').onchange = e => applySettings({...settings, detectDistortion: e.target.checked}, e.target.checked ? '歪みの自動判定をONにしました。' : '歪みの自動判定をOFFにしました。');
 for (const id of TUNING) $(id).onchange = () => {
   const ok = applySettings({...settings, [id]: Number($(id).value)}, '設定を保存しました。');
   $(id).setAttribute('aria-invalid', String(!ok));
+  fillFullKnob();
 };
-$('resetTuning').onclick = () => { applySettings({...DEFAULT_GESTURE_CONFIG, assignments: {...DEFAULT_GESTURE_CONFIG.assignments}}, '初期値に戻しました。'); fillTuning(); };
+// Thresholds dragged on the judgement map tab (judge-map-view.js): applied and saved like the inputs above.
+const MAP_TUNING = {intenseThreshold: '激しい／落ち着いたの境目', quietThreshold: '落ち着いた演奏1／2の境目', cuttingThreshold: 'カッティングのしきい値', fullDb: '強く弾いた音'};
+judgeChannel.onmessage = ({data}) => {
+  if (data?.type !== 'settings') return;
+  const patch = Object.fromEntries(Object.entries(data.patch ?? {}).filter(([key, value]) => key in MAP_TUNING && Number.isFinite(value)));
+  const names = Object.keys(patch).map(key => `${MAP_TUNING[key]}を ${patch[key]}`);
+  if (names.length && applySettings({...settings, ...patch}, `判定マップで${names.join('、')}にしました。`)) fillTuning();
+};
+// The 判定する奏法 switches are kept: they choose what to judge, not how.
+$('resetTuning').onclick = () => { applySettings({...defaultSettings(), enabled: [...settings.enabled]}, '初期値に戻しました（判定する奏法のオン・オフはそのまま）。'); fillTuning(); };
 $('measureNoise').onclick = () => {
   if (!session?.ready) { message('tuningStatus', '先にG3入力を開始し、弦を押さえて鳴らさない状態にしてください。'); return; }
   noiseProbe = {until: performance.now() + 2000, levels: []};
@@ -234,58 +305,130 @@ function finishNoiseProbe() {
   const startDb = clamp(Math.max(settings.startDb, gateDb + 10), gateDb, fullDb);
   if (applySettings({...settings, gateDb, startDb, fullDb}, `ノイズ ${floor.toFixed(1)} dBFS → 無音判定を ${gateDb} dBFS、送信開始を ${startDb} dBFS にしました。`)) fillTuning();
 }
+// 強く弾いた音 by hand (02's つまみ, also on the judgement map): kept at or above 送信開始 and 無音判定 + 6 dB.
+const dbText = db => `${db < 0 ? '−' : ''}${Math.abs(db)} dBFS`;
+function fillFullKnob() { $('fullKnob').value = String(settings.fullDb); $('fullKnobValue').textContent = dbText(settings.fullDb); }
+function setFullDb(db, note) {
+  const fullDb = Math.min(0, Math.max(Math.round(db), settings.gateDb + 6, settings.startDb));
+  if (fullDb !== settings.fullDb && applySettings({...settings, fullDb}, note)) $('fullDb').value = fullDb;
+  fillFullKnob();
+}
+$('fullKnob').oninput = e => setFullDb(Number(e.target.value), null);
+$('fullKnob').onchange = () => message('tuningStatus', `強く弾いた音を ${settings.fullDb} dBFS にしました（つまみ）。`);
+// 強く弾いた音 from the player's own hardest playing (gestures.js fullDbFromPlaying): 5 s, of which the playing
+// between the first and the last stroke counts, so there is time to start after pressing the button.
+const FULL_PROBE_MS = 5000;
+$('measureFull').onclick = () => {
+  if (!session?.ready) { message('tuningStatus', '先にG3入力を開始してください。'); return; }
+  fullProbe = {until: performance.now() + FULL_PROBE_MS, frames: []};
+  $('measureFull').disabled = true;
+  const text = '測定中…5秒間、いちばん激しく弾くときの強さで弾き続けてください（弾き始める前と弾き終えたあとの無音は数えません）。';
+  message('tuningStatus', text); message('status', text);
+};
+function finishFullProbe() {
+  const result = fullDbFromPlaying(fullProbe.frames, settings); fullProbe = null;
+  $('measureFull').disabled = false;
+  if (!result) { message('tuningStatus', '弾いている音が1.5秒分ありませんでした。ボタンを押してから5秒間、思い切り弾き続けてください。'); return; }
+  if (result.tooQuiet) { message('tuningStatus', `音が小さすぎます（${result.loudDb.toFixed(1)} dBFS。無音判定 ${settings.gateDb} dBFS との差が ${FULL_MIN_RANGE} dB 未満）。G3の出力を上げてからもう一度測ってください。`); return; }
+  const before = settings.fullDb, startDb = Math.min(settings.startDb, result.fullDb);
+  if (applySettings({...settings, fullDb: result.fullDb, startDb}, `思い切り弾いた音の大きさ ${result.loudDb.toFixed(1)} dBFS → 強く弾いた音を ${result.fullDb} dBFS にしました（それまで ${before}）。この強さで弾くと演奏の強さ約100％です。`)) fillTuning();
+}
 
 $('gestureRows').replaceChildren(...GESTURES.map(g => {
   const row = document.createElement('tr');
   row.innerHTML = `<th scope="row"><i style="background:${g.color}"></i>${g.name}<small>${g.hint}</small></th>
-    <td><select id="assign-${g.id}" aria-label="${g.name}に割り当てるコマンド">${COMMAND_LETTERS.map(l => `<option>${l}</option>`).join('')}</select></td>`;
-  row.querySelector('select').onchange = e => applySettings({...settings, assignments: {...settings.assignments, [g.id]: e.target.value}}, `${g.name} → コマンド ${e.target.value}`);
+    <td><select id="assign-${g.id}" aria-label="${g.name}に割り当てるコマンド">${COMMAND_LETTERS.map(l => `<option>${l}</option>`).join('')}</select></td>
+    <td><select id="assign-body-${g.id}" aria-label="${g.name}（盛り上がり・ボディ揺らし）に割り当てるコマンド">${COMMAND_LETTERS.map(l => `<option>${l}</option>`).join('')}</select></td>`;
+  const [normal, body] = row.querySelectorAll('select');
+  normal.onchange = e => { if (applySettings({...settings, assignments: {...settings.assignments, [g.id]: e.target.value}}, `${g.name} → コマンド ${e.target.value}`)) renderJudged(); };
+  body.onchange = e => applySettings({...settings, bodyAssignments: {...settings.bodyAssignments, [g.id]: e.target.value}}, `${g.name}（盛り上がり）→ コマンド ${e.target.value}`);
   return row;
 }));
 $('legend').innerHTML = [...GESTURES, SILENCE].map(g => `<span><i style="background:${g.color}"></i>${g.name}</span>`).join('')
-  + '<span><i class="line-db"></i>音量</span><span><i class="line-bend"></i>音程の上昇（セント）</span>';
+  + '<span><i class="line-db"></i>音量</span><span><i class="line-intense"></i>激しさのスコア</span><span><i class="line-cutting"></i>カッティングのスコア（点線＝しきい値）</span>';
 fillTuning();
-robot.setLabels(settings.assignments, GESTURE_NAMES);
+// 05 演奏 icons: the same assignments as the selects above, so both stay in step.
+robot.setStyles(GESTURES, settings.assignments, settings.bodyAssignments, (style, body, command) => {
+  const key = body ? 'bodyAssignments' : 'assignments', name = GESTURES.find(g => g.id === style).name;
+  if (applySettings({...settings, [key]: {...settings[key], [style]: command}}, `${name}${body ? '（盛り上がり）' : ''} → コマンド ${command}`)) fillTuning();
+});
+// 03 table: with 05's motion groups on, the grouped styles' commands here are not sent (they are used again when
+// grouping is off); their rows are dimmed and a note lists what each group picks from.
+function renderGroupNote(groups) {
+  renderJudged();
+  for (const g of GESTURES) $(`assign-${g.id}`).closest('tr').classList.toggle('grouped', groups.on && !!groupOf(g.id));
+  $('groupNote').hidden = !groups.on;
+  $('groupNote').textContent = groups.on ? `05 で「3つに分けてランダムに動かす」がオンです。${MOTION_GROUPS.map(group => {
+    const {normal, body} = groups.pools[group.id];
+    return `${group.name}${group.styles.length > 1 ? '（1・2）' : ''}は ${normal.join(' ') || '（なし：この表のコマンド）'}${body.length ? `／盛り上がり ${body.join(' ')}` : ''}`;
+  }).join('、')} からランダムに送ります。この表の${MOTION_GROUPS.map(g => g.name).join('・')}のコマンドは、オフにしたときに使います。` : '';
+}
+renderGroupNote(robot.groups());
+robot.onGroups(renderGroupNote);
+chord = initChord({robot, playDemo: demo => startAudio('demo', demo), stopDemo: () => stopAudio()});
+robot.onPrograms(() => chord.refresh());
 
 function onFeature(data) {
   feature = data; receivedAt = performance.now();
   decision = classifier.step(data);
-  history.push({time: data.time, state: decision.state, db: data.db, bendCents: decision.metrics.bendCents, onset: data.onset});
+  // With 05's motion groups on, a grouped style sends a motion picked at random from its group (kept while the group
+  // goes on). Everything after this (03 display, history, the judgement map, the robot) shows and sends that motion;
+  // assigned is the style's own command.
+  decision.assigned = decision.command;
+  decision.command = robot.motionFor(decision.state, decision.body, decision.command);
+  chord.feed(data, decision.state === SILENCE.id);
+  history.push({time: data.time, state: decision.state, command: decision.command, db: data.db, intense: decision.scores.intense, cutting: decision.scores.cutting, onset: data.onset});
   while (history.length && history[0].time < data.time - LIVE_SECONDS - 1) history.shift();
   if (decision.changed) {
-    commandLog.unshift({time: data.time, state: decision.state, command: decision.command});
+    commandLog.unshift({time: data.time, state: decision.state, body: decision.body, command: decision.command});
     commandLog.length = Math.min(commandLog.length, 8);
     $('commandLog').replaceChildren(...commandLog.map(e => {
       const li = document.createElement('li');
-      li.innerHTML = `<b style="color:${STYLE[e.state].color}">${e.command}</b> ${STYLE[e.state].name}<small>${e.time.toFixed(2)} 秒</small>`;
+      li.innerHTML = `<b style="color:${STYLE[e.state].color}">${e.command}</b> ${STYLE[e.state].name}${e.body ? '＋揺らし' : ''}<small>${e.time.toFixed(2)} 秒</small>`;
       return li;
     }));
   }
+  sendToJudgeMap(data);
   if (noiseProbe) { noiseProbe.levels.push(data.db); if (performance.now() >= noiseProbe.until) finishNoiseProbe(); }
+  if (fullProbe) { fullProbe.frames.push({time: data.time, db: data.db}); if (performance.now() >= fullProbe.until) finishFullProbe(); }
 }
+// The judgement map lives in its own tab (judge-map.html) so it can be captured on its own, e.g. in OBS.
+// Frames go out from the analysis messages, which keep arriving while this tab is in the background.
+let judgeSentAt = 0;
+function sendToJudgeMap(f) {
+  const now = performance.now();
+  if (now - judgeSentAt < 30 || !session?.ready) return;
+  judgeSentAt = now;
+  // groupsOn: 05's motion groups pick the motion at random, so the map shows ランダム instead of the style's letters.
+  judgeChannel.postMessage({type: 'frame', mode: session.mode, decision, db: f.db, reason: reasonText(decision), settings: {...settings, groupsOn: robot.groups().on}});
+}
+
 function reasonText(d) {
+  if (d?.state === SILENCE.id && d.unmatched) return '判定する奏法のどれにも当てはまらないため停止中（03 の「判定する奏法」でオンにした奏法だけを判定します）';
   if (!d || d.state === SILENCE.id) return '音を鳴らすと判定を始めます。';
   const m = d.metrics, pct = v => `${Math.round(v * 100)}%`;
   const text = {
-    bend: `音程が +${Math.round(Math.max(0, m.bendCents))} セント上昇`,
-    cutting: `短く音程のないアタック ${pct(m.percussiveRatio)} · ${m.onsetRate.toFixed(1)} 回/秒`,
+    cutting: `短く音程のないアタック ${pct(m.percussiveRatio)} · ${m.onsetRate.toFixed(1)} 回/秒${m.rhythm === null ? '' : ` · リズムの揃い ${pct(m.rhythm)}（拍 ${m.pulsePeriod.toFixed(2)} 秒）`}`,
     intense: `強さ ${pct(m.intensity)} · ${m.onsetRate.toFixed(1)} 回/秒`,
-    calm: `強さ ${pct(m.intensity)} · ${m.onsetRate.toFixed(1)} 回/秒`
+    quiet: `強さ ${pct(m.intensity)} · ${m.onsetRate.toFixed(1)} 回/秒`,
+    calm: `強さ ${pct(m.intensity)} · ${m.onsetRate.toFixed(1)} 回/秒`,
   }[d.state];
-  return d.candidate !== d.state && STYLE[d.candidate] ? `${text}（${STYLE[d.candidate].name}へ切り替え中）` : text;
+  const body = ` · テンポ ${m.tempoRate.toFixed(1)} 回/秒、境目 ${m.bodyRate} 回/秒${m.tempoRate >= m.bodyRate ? '以上' : '未満'}${d.body ? '（ボディ揺らし中）' : ''}`;
+  const next = d.unmatched ? '（判定する奏法に当てはまらないため停止へ）' : d.candidate !== d.state && STYLE[d.candidate] ? `（${STYLE[d.candidate].name}へ切り替え中）` : '';
+  return text + next + body;
 }
-function showCurrent(prefix, state, command) {
+function showCurrent(prefix, state, command, body = false) {
   const box = $(prefix === 'take' ? 'takeCurrent' : 'current');
   box.dataset.state = state; box.style.setProperty('--state', STYLE[state].color);
   $(prefix === 'take' ? 'takeLetter' : 'commandLetter').textContent = command;
-  $(prefix === 'take' ? 'takeName' : 'commandName').textContent = STYLE[state].name;
+  $(prefix === 'take' ? 'takeName' : 'commandName').textContent = STYLE[state].name + (body ? '＋ボディ揺らし' : '');
 }
 function renderCommand() {
   const live = isFresh() ? decision : null;
   const state = live?.state ?? SILENCE.id;
-  showCurrent('live', state, live?.command ?? SILENCE.command);
+  showCurrent('live', state, live?.command ?? SILENCE.command, !!live?.body);
+  robot.showStyle(state, !!live?.body);
   $('commandReason').textContent = session?.ready ? reasonText(live) : '入力またはデモ演奏を開始してください。';
-  drawRadar($('judgeRadar'), live, isFresh() ? feature : null);
   const now = history.at(-1)?.time ?? 0;
   drawTimeline($('liveTimeline'), history, now - LIVE_SECONDS, now, {relative: true});
 }
@@ -295,77 +438,6 @@ function renderCommand() {
 function sendGuitarCommand() { if (session?.ready) robot.fromGuitar(isFresh() ? decision?.command ?? 'STOP' : 'STOP'); }
 every(50, sendGuitarCommand);
 
-// ---------- judgement map: silence in the center, one axis per playing style ----------
-// Each axis runs 0 (center ring) -> 1 (rim). The shaded band past the dashed line is where that style wins.
-const RADAR_AXES = [
-  {id: 'intense', angle: -Math.PI / 2}, {id: 'cutting', angle: 0},
-  {id: 'calm', angle: Math.PI / 2}, {id: 'bend', angle: Math.PI}
-];
-const BEND_SPAN = 1.5; // bend axis shows 0 .. 1.5 x bendCents, so the threshold sits at 2/3
-function radarAxis(id, d) {
-  const s = settings;
-  if (id === 'intense') return {value: d?.scores.intense ?? 0, threshold: s.intenseThreshold, rule: `激しさ ${s.intenseThreshold} 以上`};
-  if (id === 'calm') return {value: d?.scores.calm ?? 0, threshold: 1 - s.intenseThreshold, rule: `激しさ ${s.intenseThreshold} 未満`};
-  if (id === 'cutting') return {value: d?.scores.cutting ?? 0, threshold: s.cuttingThreshold, rule: `スコア ${s.cuttingThreshold} 以上`};
-  return {value: d?.state === 'bend' ? 1 : clamp(Math.max(0, d?.metrics.bendCents ?? 0) / (s.bendCents * BEND_SPAN), 0, 1), threshold: 1 / BEND_SPAN, rule: `+${s.bendCents}¢ 上昇`};
-}
-function drawRadar(canvas, d, f) {
-  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth || 600, h = canvas.clientHeight || 360;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
-  const pen = canvas.getContext('2d'); pen.setTransform(dpr, 0, 0, dpr, 0, 0); pen.clearRect(0, 0, w, h);
-  const cx = w / 2, cy = h / 2, R = Math.max(40, Math.min(h / 2 - 50, w / 2 - 110)), r0 = Math.max(30, R * .28);
-  const radius = v => r0 + clamp(v, 0, 1) * (R - r0);
-  const state = d?.state ?? SILENCE.id, wedge = Math.PI / 4;
-  const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
-  const ring = (r, a0, a1) => { pen.beginPath(); pen.arc(cx, cy, r, a0, a1); };
-  const band = (r1, r2, a0, a1) => { pen.beginPath(); pen.arc(cx, cy, r2, a0, a1); pen.arc(cx, cy, r1, a1, a0, true); pen.closePath(); };
-
-  // wedges: faint base, then the winning zone beyond each threshold
-  const axes = RADAR_AXES.map(a => ({...a, ...STYLE[a.id], ...radarAxis(a.id, d)}));
-  for (const a of axes) {
-    const a0 = a.angle - wedge, a1 = a.angle + wedge, active = state === a.id;
-    band(r0, R, a0, a1); pen.fillStyle = alpha(a.color, .05); pen.fill();
-    band(radius(a.threshold), R, a0, a1); pen.fillStyle = alpha(a.color, active ? .38 : .16); pen.fill();
-    pen.setLineDash([5, 4]); pen.strokeStyle = a.color; pen.lineWidth = 1.5; ring(radius(a.threshold), a0, a1); pen.stroke(); pen.setLineDash([]);
-  }
-  // grid
-  pen.strokeStyle = '#e4ece6'; pen.lineWidth = 1;
-  for (const v of [.25, .5, .75, 1]) { ring(radius(v), 0, Math.PI * 2); pen.stroke(); }
-  for (let k = 0; k < 4; k++) { const t = Math.PI / 4 + k * Math.PI / 2; pen.beginPath(); pen.moveTo(cx + Math.cos(t) * r0, cy + Math.sin(t) * r0); pen.lineTo(cx + Math.cos(t) * R, cy + Math.sin(t) * R); pen.stroke(); }
-
-  // current scores as a polygon (collapsed into the center while silent)
-  if (d && state !== SILENCE.id) {
-    const color = STYLE[state].color, pts = axes.map(a => [cx + Math.cos(a.angle) * radius(a.value), cy + Math.sin(a.angle) * radius(a.value)]);
-    pen.beginPath(); pts.forEach(([x, y], i) => i ? pen.lineTo(x, y) : pen.moveTo(x, y)); pen.closePath();
-    pen.fillStyle = alpha(color, .22); pen.fill(); pen.strokeStyle = color; pen.lineWidth = 2; pen.stroke();
-    axes.forEach((a, i) => { pen.beginPath(); pen.arc(pts[i][0], pts[i][1], state === a.id ? 7 : 4, 0, Math.PI * 2); pen.fillStyle = state === a.id ? a.color : '#fff'; pen.fill(); pen.strokeStyle = a.color; pen.lineWidth = 2; pen.stroke(); });
-  }
-
-  // center: silence + volume ring that fills up to the send-start level
-  const level = f && Number.isFinite(f.db) ? clamp((f.db - settings.gateDb) / (settings.startDb - settings.gateDb), 0, 1) : 0;
-  const silent = state === SILENCE.id;
-  pen.beginPath(); pen.arc(cx, cy, r0 - 6, 0, Math.PI * 2); pen.fillStyle = silent ? '#eef2f0' : '#fff'; pen.fill();
-  pen.strokeStyle = '#dfe6e2'; pen.lineWidth = 6; ring(r0 - 3, 0, Math.PI * 2); pen.stroke();
-  if (level > 0) { pen.strokeStyle = level >= 1 ? '#428577' : '#9aa8a0'; ring(r0 - 3, -Math.PI / 2, -Math.PI / 2 + level * Math.PI * 2); pen.stroke(); }
-  pen.textAlign = 'center'; pen.textBaseline = 'middle';
-  pen.fillStyle = silent ? '#61746a' : STYLE[state].color; pen.font = `bold ${Math.round(r0 * .42)}px system-ui, sans-serif`;
-  pen.fillText(silent ? '無音' : d.command, cx, cy - r0 * .26);
-  pen.fillStyle = '#61746a'; pen.font = '11px system-ui, sans-serif';
-  pen.fillText(f && f.db > -120 ? `${f.db.toFixed(0)} dB` : '−∞ dB', cx, cy + r0 * .16);
-  pen.font = '10px system-ui, sans-serif'; pen.fillText(`開始 ${settings.startDb}`, cx, cy + r0 * .16 + 12);
-
-  // labels at the end of each axis
-  for (const a of axes) {
-    const active = state === a.id, lx = cx + Math.cos(a.angle) * (R + 12), ly = cy + Math.sin(a.angle) * (R + 12);
-    const vertical = Math.abs(Math.cos(a.angle)) < .5;
-    pen.textAlign = vertical ? 'center' : Math.cos(a.angle) > 0 ? 'left' : 'right';
-    const lines = [[`${a.name}  ${settings.assignments[a.id]}`, `${active ? 'bold ' : '600 '}13px system-ui, sans-serif`, a.color], [a.rule, '11px system-ui, sans-serif', '#61746a']];
-    const y0 = vertical ? (Math.sin(a.angle) < 0 ? ly - 24 : ly + 2) : ly - 9;
-    lines.forEach(([text, font, color], i) => { pen.font = font; pen.fillStyle = color; pen.fillText(text, lx, y0 + 8 + i * 16); });
-  }
-  pen.textAlign = 'left'; pen.textBaseline = 'alphabetic';
-}
-
 // ---------- shared timeline drawing ----------
 const TIMELINE_LEFT = 74, TIMELINE_RIGHT_PAD = 10;
 function drawTimeline(canvas, rows, from, to, {playhead = null, relative = false} = {}) {
@@ -373,26 +445,26 @@ function drawTimeline(canvas, rows, from, to, {playhead = null, relative = false
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
   const pen = canvas.getContext('2d'); pen.setTransform(dpr, 0, 0, dpr, 0, 0); pen.clearRect(0, 0, w, h);
   const left = TIMELINE_LEFT, right = w - TIMELINE_RIGHT_PAD, span = Math.max(to - from, 1e-3), x = t => left + (t - from) / span * (right - left);
-  const band = [10, 48], level = [62, 146], bend = [160, h - 24];
-  pen.font = '11px system-ui, sans-serif'; pen.textBaseline = 'middle'; pen.fillStyle = '#61746a';
-  pen.fillText('コマンド', 8, (band[0] + band[1]) / 2); pen.fillText('音量', 8, (level[0] + level[1]) / 2); pen.fillText('音程の上昇', 8, (bend[0] + bend[1]) / 2);
-  pen.strokeStyle = '#e4ece6'; pen.lineWidth = 1;
-  for (const [top, bottom] of [band, level, bend]) pen.strokeRect(left + .5, top + .5, right - left, bottom - top);
+  const band = [10, 48], level = [62, 146], score = [160, h - 24];
+  pen.font = font(11); pen.textBaseline = 'middle'; pen.fillStyle = THEME.muted;
+  pen.fillText('コマンド', 8, (band[0] + band[1]) / 2); pen.fillText('音量', 8, (level[0] + level[1]) / 2); pen.fillText('スコア', 8, (score[0] + score[1]) / 2);
+  pen.strokeStyle = THEME.line; pen.lineWidth = 1;
+  for (const [top, bottom] of [band, level, score]) pen.strokeRect(left + .5, top + .5, right - left, bottom - top);
   const step = span > 120 ? 30 : span > 40 ? 10 : span > 12 ? 2 : 1;
-  pen.textAlign = 'center';
+  pen.textAlign = 'center'; pen.font = font(10, 400, THEME.mono);
   for (let t = Math.ceil(from / step) * step; t <= to + 1e-9; t += step) {
-    const px = x(t); pen.strokeStyle = '#eef3f0'; pen.beginPath(); pen.moveTo(px, band[0]); pen.lineTo(px, bend[1]); pen.stroke();
-    pen.fillStyle = '#61746a'; pen.fillText(relative ? `${Math.round(t - to)}s` : `${Math.round(t)}s`, px, h - 10);
+    const px = x(t); pen.strokeStyle = THEME.line; pen.beginPath(); pen.moveTo(px, band[0]); pen.lineTo(px, score[1]); pen.stroke();
+    pen.fillStyle = THEME.faint; pen.fillText(relative ? `${Math.round(t - to)}s` : `${Math.round(t)}s`, px, h - 10);
   }
-  pen.textAlign = 'left';
+  pen.textAlign = 'left'; pen.font = font(11);
   const visible = rows.filter((r, i) => r.time >= from - 1 && (rows[i - 1]?.time ?? -Infinity) <= to);
   for (let i = 0; i < visible.length;) { // command band, merged into segments
-    let j = i; while (j + 1 < visible.length && visible[j + 1].state === visible[i].state) j++;
+    let j = i; while (j + 1 < visible.length && visible[j + 1].state === visible[i].state && visible[j + 1].command === visible[i].command) j++;
     const x0 = Math.max(left, x(visible[i].time)), x1 = Math.min(right, x(visible[j + 1]?.time ?? Math.min(to, visible[j].time + .03)));
     if (x1 > x0) {
       pen.fillStyle = STYLE[visible[i].state].color; pen.fillRect(x0, band[0] + 1, x1 - x0, band[1] - band[0] - 1);
-      const label = visible[i].state === SILENCE.id ? '' : settings.assignments[visible[i].state];
-      if (label && x1 - x0 > 16) { pen.fillStyle = '#fff'; pen.font = 'bold 13px system-ui, sans-serif'; pen.fillText(label, x0 + 5, (band[0] + band[1]) / 2); pen.font = '11px system-ui, sans-serif'; }
+      const label = visible[i].state === SILENCE.id ? '' : visible[i].command;
+      if (label && x1 - x0 > 16) { pen.fillStyle = '#fff'; pen.font = font(13, 800); pen.fillText(label, x0 + 6, (band[0] + band[1]) / 2); pen.font = font(11); }
     }
     i = j + 1;
   }
@@ -405,15 +477,18 @@ function drawTimeline(canvas, rows, from, to, {playhead = null, relative = false
     }
     pen.stroke();
   };
-  line(level, r => r.db, '#428577', -70, 0);
-  pen.strokeStyle = '#283c33'; pen.lineWidth = 1;
+  line(level, r => r.db, THEME.signal, -70, 0);
+  pen.strokeStyle = THEME.ink; pen.lineWidth = 1;
   for (const r of visible) if (r.onset && r.time >= from && r.time <= to) { const px = x(r.time); pen.beginPath(); pen.moveTo(px, level[0]); pen.lineTo(px, level[0] + 8); pen.stroke(); }
-  const thresholdY = bend[1] - settings.bendCents / 300 * (bend[1] - bend[0]);
-  pen.setLineDash([4, 4]); pen.strokeStyle = '#b9a5df'; pen.beginPath(); pen.moveTo(left, thresholdY); pen.lineTo(right, thresholdY); pen.stroke(); pen.setLineDash([]);
-  pen.fillStyle = '#8e5bd6'; pen.fillText(`${settings.bendCents}¢`, left + 4, thresholdY - 7);
-  line(bend, r => r.db > settings.gateDb ? Math.max(0, r.bendCents) : null, '#8e5bd6', 0, 300);
+  // Score lane: the two scores that decide the style (0..1), each with its threshold dashed.
+  for (const [id, threshold, dx] of [['intense', settings.intenseThreshold, 4], ['cutting', settings.cuttingThreshold, 44]]) {
+    const y = score[1] - threshold * (score[1] - score[0]), color = STYLE[id].color;
+    pen.setLineDash([4, 4]); pen.strokeStyle = color + '88'; pen.beginPath(); pen.moveTo(left, y); pen.lineTo(right, y); pen.stroke(); pen.setLineDash([]);
+    pen.fillStyle = color; pen.fillText(threshold.toFixed(2), left + dx, y - 7);
+    line(score, r => r[id] ?? null, color, 0, 1);
+  }
   if (playhead !== null && playhead >= from && playhead <= to) {
-    pen.strokeStyle = '#283c33'; pen.lineWidth = 2; pen.beginPath(); pen.moveTo(x(playhead), band[0] - 4); pen.lineTo(x(playhead), bend[1]); pen.stroke();
+    pen.strokeStyle = THEME.ink; pen.lineWidth = 2; pen.beginPath(); pen.moveTo(x(playhead), band[0] - 4); pen.lineTo(x(playhead), score[1]); pen.stroke();
   }
 }
 
@@ -426,13 +501,15 @@ async function runTake(samples, sampleRate, name, url) {
     $('takeAudio').pause();
     if (takeUrl) URL.revokeObjectURL(takeUrl);
     takeUrl = url;
-    take = {name, result, rows: result.rows.map(r => ({time: r.time, state: r.state, command: r.command, db: r.db, bendCents: r.metrics.bendCents, onset: r.onset}))};
+    take = {name, result, rows: result.rows.map(r => ({time: r.time, state: r.state, body: r.body, command: r.command, db: r.db, intense: r.scores.intense, cutting: r.scores.cutting, onset: r.onset}))};
     $('takeResult').hidden = false;
     $('takeAudio').src = url; $('takeAudio').volume = Number($('volume').value) / 100;
-    const {seconds, switches, onsets} = result.summary;
+    const {seconds, bodySeconds, switches, onsets} = result.summary;
     $('takeSummary').replaceChildren(...[...GESTURES, SILENCE].map(g => {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td><b style="color:${g.color}">${g.id === SILENCE.id ? SILENCE.command : result.config.assignments[g.id]}</b></td><td>${g.name}</td><td>${seconds[g.id].toFixed(1)}</td><td>${Math.round(seconds[g.id] / result.duration * 100)}%</td>`;
+      const letters = g.id === SILENCE.id ? SILENCE.command : `${result.config.assignments[g.id]}/${result.config.bodyAssignments[g.id]}`;
+      const body = g.id !== SILENCE.id && bodySeconds[g.id] > 0 ? `<small>うち揺らし ${bodySeconds[g.id].toFixed(1)} 秒</small>` : '';
+      tr.innerHTML = `<td><b style="color:${g.color}">${letters}</b></td><td>${g.name}${body}</td><td>${seconds[g.id].toFixed(1)}</td><td>${Math.round(seconds[g.id] / result.duration * 100)}%</td>`;
       return tr;
     }));
     $('takeFacts').textContent = `${name} · ${result.duration.toFixed(1)} 秒 · アタック ${onsets} 回 · コマンド切り替え ${switches} 回。タイムラインをクリックするとその位置から再生します。`;
@@ -481,7 +558,7 @@ function takeRowAt(time) {
 function renderTake() {
   if (!take) return;
   const time = $('takeAudio').currentTime || 0, row = takeRowAt(time);
-  showCurrent('take', row?.state ?? SILENCE.id, row?.command ?? SILENCE.command);
+  showCurrent('take', row?.state ?? SILENCE.id, row?.command ?? SILENCE.command, !!row?.body);
   $('takeTime').textContent = `${time.toFixed(2)} 秒 / ${take.result.duration.toFixed(1)} 秒`;
   drawTimeline($('takeTimeline'), take.rows, 0, take.result.duration, {playhead: time});
 }
@@ -496,3 +573,69 @@ $('takeTimeline').onclick = event => {
   $('takeAudio').play().catch(() => {});
 };
 window.addEventListener('resize', () => renderTake());
+
+// Top navigation: a pill of sections. The glide rests on the section in view and follows the pointer.
+const navLinks = [...document.querySelectorAll('.topnav a')];
+const nav = $('topnav'), glide = nav.querySelector('.glide');
+let navCurrent = navLinks[0], navHover = null, glideAt = null, glideTimer = 0;
+const placeGlide = () => {
+  const a = navHover || navCurrent;
+  for (const link of navLinks) link.classList.toggle('on', link === a);
+  glide.style.width = `${a.offsetWidth}px`;
+  glide.style.setProperty('--x', `${a.offsetLeft}px`);
+  // Liquid: the drop swells while it slides to another section, then settles.
+  if (glideAt && glideAt !== a && nav.classList.contains('ready')) {
+    nav.classList.add('moving');
+    clearTimeout(glideTimer);
+    glideTimer = setTimeout(() => nav.classList.remove('moving'), 260);
+  }
+  glideAt = a;
+};
+const setNavCurrent = a => {
+  navCurrent = a;
+  for (const link of navLinks) link.setAttribute('aria-current', String(link === a));
+  placeGlide();
+  // On a narrow screen the pill scrolls sideways: keep the current section in sight.
+  const left = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+  nav.scrollTo({left, behavior: 'smooth'});
+};
+const navSpy = new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting) {
+    const a = navLinks.find(link => link.getAttribute('href') === `#${e.target.id}`);
+    if (a) setNavCurrent(a);
+  }
+}, {rootMargin: '-40% 0px -55% 0px'});
+for (const a of navLinks) {
+  const target = document.querySelector(a.getAttribute('href'));
+  if (target) navSpy.observe(target);
+  a.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { navHover = a; placeGlide(); } });
+  a.addEventListener('focus', () => { navHover = a; placeGlide(); });
+  a.addEventListener('blur', () => { navHover = null; placeGlide(); });
+  a.addEventListener('click', () => { navHover = null; setNavCurrent(a); });
+}
+nav.addEventListener('pointerleave', () => { navHover = null; placeGlide(); });
+window.addEventListener('resize', placeGlide);
+document.fonts?.ready.then(placeGlide);
+setNavCurrent(navCurrent);
+requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.add('ready')));
+
+// Cards with a fold button can be collapsed to their heading; the choice is kept between visits.
+const FOLD_KEY = 'z7-folded';
+const folded = new Set((() => { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || []; } catch { return []; } })());
+for (const button of document.querySelectorAll('.fold')) {
+  const card = button.closest('.module'), title = card.querySelector('h2').textContent;
+  const setFolded = on => {
+    card.classList.toggle('folded', on);
+    button.setAttribute('aria-expanded', String(!on));
+    button.setAttribute('aria-label', `${title}を${on ? '表示' : '隠す'}`);
+    button.title = on ? '表示する' : '隠す';
+  };
+  setFolded(folded.has(card.id));
+  button.addEventListener('click', () => {
+    const on = !card.classList.contains('folded');
+    setFolded(on);
+    on ? folded.add(card.id) : folded.delete(card.id);
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folded])); } catch {}
+  });
+}
+

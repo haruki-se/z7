@@ -1,130 +1,387 @@
 <!doctype html>
 <html lang="ja">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guitar Motion Lab — 演奏からコマンドへ</title><link rel="stylesheet" href="style.css"></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f2f2f7">
+<title>Z7B-ラジコンで動かすギター</title>
+<link rel="stylesheet" href="style.css">
+</head>
 <body>
-<header><a class="brand" href="./">G3 <b>MOTION LAB</b></a><span class="tag">GRADUATION RESEARCH / PROTOTYPE</span></header>
-<main>
-<div class="intro"><p class="eyebrow">PLAY → COMMAND → SERVO</p><h1>演奏の弾き方を、コマンドに。</h1><p>強弱・アタック・音程・音色の変化から奏法を判定し、割り当てたコマンド（A, B, C …）の動作コードをArduinoへ送ってサーボを動かします。</p></div>
+<a class="skip" href="#main">本文へ移動</a>
 
-<div class="layout">
-<section class="panel controls"><h2><span class="step">01</span> 音を入力</h2>
-<label for="device">音声入力デバイス</label><select id="device"><option value="">既定の入力（許可後に一覧を取得）</option></select>
-<div class="buttons"><button id="start" class="primary">G3入力を開始</button><button id="stop" disabled>停止</button></div>
-<button id="demo" class="wide">デモ演奏で試す</button>
-<p class="small">デモは16秒の合成音で「落ち着いた演奏 → 激しい演奏 → チョーキング → カッティング」を繰り返します。</p>
-<label for="channel">解析チャンネル</label><select id="channel"><option value="left">左（入力1）</option><option value="right">右（入力2）</option><option value="mix">左右の平均</option></select>
-<p id="detail" class="small">G3をUSBでWindows PCに接続してください。</p>
-<div class="divider"></div>
-<h3>演奏をスピーカーで聴く</h3><button id="monitor" class="monitor" aria-pressed="false" disabled>スピーカー出力をオン</button><p id="outputStatus" class="output-status" role="status">出力オフ</p>
-<div class="volume-label"><label for="volume">出力音量</label><output id="volumeValue" for="volume">20%</output></div><input id="volume" type="range" min="0" max="100" value="20">
-<p class="small">出力先はWindowsのサウンド設定で選べます。内蔵マイクの使用時はハウリングに注意し、G3入力またはヘッドホンを使用してください。</p></section>
+<header class="topbar">
+  <a class="brand" href="./" aria-label="Z7B トップ">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="brand-name">Z7B</span>
+  </a>
+  <nav id="topnav" class="topnav" aria-label="セクション">
+    <i class="glide" aria-hidden="true"></i>
+    <a href="#input"><span>01</span><b>入力</b></a>
+    <a href="#features"><span>02</span><b>特徴</b></a>
+    <a href="#judge"><span>03</span><b>判定</b></a>
+    <a href="#rec"><span>04</span><b>確認</b></a>
+    <a href="#robot"><span>05</span><b>動作</b></a>
+    <a href="#chord"><span>06</span><b>コード</b></a>
+  </nav>
+  <span class="tag">Graduation research · Prototype</span>
+</header>
 
-<section class="panel signal"><div class="section-head"><h2><span class="step">02</span> 演奏の特徴</h2><span id="connection" class="badge">停止中</span></div>
-<p id="status" role="status" aria-live="polite">G3入力かデモ演奏を開始してください。</p>
-<div class="reading"><span id="level">−∞</span><small>dBFS / RMS</small></div>
-<div class="meter" role="meter" aria-label="入力レベル" aria-valuemin="-90" aria-valuemax="0" aria-valuenow="-90"><div id="bar"></div></div>
-<div class="scale" aria-hidden="true"><span>−90</span><span>−60</span><span>−30</span><span>0 dB</span></div>
-<div class="metrics">
-<div><span>演奏の強さ</span><strong id="intensity">0<small> / 100</small></strong><small id="distortion">歪み: —</small></div>
-<div><span>アタック回数</span><strong id="attacks">0</strong><small id="onsetRate">— 回/秒</small></div>
-<div><span>推定テンポ</span><strong id="bpm">—</strong><small id="tempoStatus">4回以上の安定した発音で推定</small></div>
-<div><span>音程（単音）</span><strong id="pitch">—</strong><small id="pitchHz">和音・ノイズでは表示しません</small></div>
-<div><span>音程の明瞭さ</span><strong id="clarity">—</strong><small>低いほどノイズ・ミュート・和音寄り</small></div>
-<div><span>音の明るさ（重心）</span><strong id="centroid">—</strong><small>音程・感情の推定値ではありません</small></div>
-</div>
-<canvas id="wave" width="900" height="160" aria-label="入力音声の波形"></canvas></section>
+<main id="main">
+
+<div class="hero">
+  <h1>Z7B-<wbr>ラジコンで動かすギター</h1>
 </div>
 
-<section class="panel command" aria-labelledby="commandTitle"><div class="section-head"><h2 id="commandTitle"><span class="step">03</span> コマンド判定</h2><span class="badge">LIVE</span></div>
-<div class="command-layout">
-<div>
-<div class="current" id="current" data-state="silence"><span class="current-letter" id="commandLetter">STOP</span><div><strong id="commandName">無音（停止）</strong><small id="commandReason">音を鳴らすと判定を始めます。</small></div></div>
-<div class="link-row"><label class="check"><input id="guitarLink03" type="checkbox"> この判定をArduinoへ送る</label><span id="linkStatus" class="link-status">送信オフ</span></div>
-<table class="gesture-table"><thead><tr><th scope="col">奏法</th><th scope="col">コマンド</th></tr></thead><tbody id="gestureRows"></tbody></table>
-<p class="small">優先順位：チョーキング ＞ カッティング ＞ 激しい ／ 落ち着いた。STOP 中は「送信開始の音量」（初期値 −42 dBFS）を超えるまでコマンドを出しません。短い無音（初期値0.4秒未満）では直前のコマンドを保ち、それより長い無音で STOP になります。</p>
-</div>
-<div>
-<canvas id="judgeRadar" class="radar" aria-label="判定マップ：中心が無音、外へ行くほど各奏法のスコアが高い。色の濃い帯に入るとその奏法と判定"></canvas>
-<p class="small radar-note">中心＝無音（STOP）。周りの輪は音量で、「送信開始の音量」まで満ちるとコマンドが始まります。点が外側の濃い帯（点線より外）に入ると、その奏法と判定されます。激しい／落ち着いたは同じ物差しの表と裏です。</p>
-<canvas id="liveTimeline" class="timeline" width="900" height="260" aria-label="直近10秒のコマンドと音量・音程の変化"></canvas>
-<div class="legend" id="legend"></div>
-<h3 class="log-title">コマンドの切り替え履歴</h3><ol id="commandLog" class="command-log"><li>まだありません</li></ol>
-</div>
-</div>
-<details id="tuning"><summary>判定の調整（しきい値）</summary>
-<div class="settings">
-<label>無音判定 dBFS<input id="gateDb" type="number" step="1" min="-90" max="-10"></label>
-<label>送信開始の音量 dBFS（これ以下ではコマンドを出さない）<input id="startDb" type="number" step="1" min="-90" max="0"></label>
-<label>強く弾いた音 dBFS<input id="fullDb" type="number" step="1" min="-80" max="0"></label>
-<label>チョーキング判定 セント<input id="bendCents" type="number" step="5" min="30" max="300"></label>
-<label>激しさのしきい値 0〜1<input id="intenseThreshold" type="number" step=".05" min=".2" max=".95"></label>
-<label>激しさに占める音量の重み 0〜1<input id="levelWeight" type="number" step=".05" min="0" max="1"></label>
-<label><input id="detectDistortion" type="checkbox"> 歪みを自動判定する（G3で歪みを使うときだけ）</label>
-<label>歪みON時の音量の重み 0〜1<input id="distortedLevelWeight" type="number" step=".05" min="0" max="1"></label>
-<label>カッティングのしきい値 0〜1<input id="cuttingThreshold" type="number" step=".05" min=".2" max="1"></label>
-<label>カッティングの減衰 dB<input id="cuttingDecayDb" type="number" step="1" min="3" max="40"></label>
-<label>切り替えの保持 秒<input id="switchHold" type="number" step=".05" min="0" max="2"></label>
-<label>STOPまでの無音 秒<input id="silenceHold" type="number" step=".05" min=".05" max="3"></label>
-</div>
-<div class="buttons"><button id="measureNoise">無音を2秒測って設定</button><button id="resetTuning">初期値に戻す</button></div>
-<p id="tuningStatus" class="small" role="status">100セント＝半音。設定とコマンドの割り当てはこのブラウザに保存されます。</p>
-</details>
+<div class="duo">
+<section class="module controls" id="input" aria-labelledby="inputTitle">
+  <header class="module-head">
+    <span class="index">01</span>
+    <h2 id="inputTitle">音を入力</h2>
+    <div class="head-tools">
+      <button class="fold" type="button" aria-expanded="true" aria-controls="input" aria-label="音を入力を隠す"><i aria-hidden="true"></i></button>
+    </div>
+  </header>
+  <label for="device">音声入力デバイス</label>
+  <select id="device"><option value="">既定の入力（許可後に一覧を取得）</option></select>
+  <div class="buttons"><button id="start" class="primary">入力を開始</button><button id="stop" disabled>停止</button></div>
+  <button id="demo" class="wide ghost">デモ演奏で試す</button>
+  <p class="small">デモは16秒の合成音で「落ち着いた演奏1 → 激しい演奏 → カッティング → 落ち着いた演奏2」を繰り返します。</p>
+  <label for="channel">解析チャンネル</label>
+  <select id="channel"><option value="left">左（入力1）</option><option value="right">右（入力2）</option><option value="mix">左右の平均</option></select>
+  <p id="detail" class="small">G3をUSBでWindows PCに接続してください。</p>
+  <div class="subhead"><h3>スピーカーで聴く</h3></div>
+  <button id="monitor" class="monitor" aria-pressed="false" disabled>スピーカー出力をオン</button>
+  <p id="outputStatus" class="output-status" role="status">出力オフ</p>
+  <div class="volume-label"><label for="volume">出力音量</label><output id="volumeValue" for="volume">20%</output></div>
+  <input id="volume" type="range" min="0" max="100" value="20">
+  <p class="small">出力先はWindowsのサウンド設定で選べます。内蔵マイクの使用時はハウリングに注意し、G3入力またはヘッドホンを使用してください。</p>
+  <!-- The robot: connect (USB / Bluetooth) and drive by hand. Here so it is set up together with the sound input. -->
+  <div class="side-block manual">
+  <div class="subhead"><h3>手動操作</h3><span class="subhead-note">W A S D</span></div>
+  <div class="manual-row">
+    <div id="manualPad" class="manual-pad" data-on="false" aria-label="手動操作のボタン（押している間だけ走る）">
+      <button type="button" data-key="w" style="grid-area: w" aria-label="前進（W）"><b>W</b><small>前進</small></button>
+      <button type="button" data-key="a" style="grid-area: a" aria-label="左回り（A）"><b>A</b><small>左</small></button>
+      <button type="button" data-key="s" style="grid-area: s" aria-label="後退（S）"><b>S</b><small>後退</small></button>
+      <button type="button" data-key="d" style="grid-area: d" aria-label="右回り（D）"><b>D</b><small>右</small></button>
+    </div>
+    <div class="manual-side">
+      <button id="manualToggle" type="button" aria-pressed="false">手動操作を始める</button>
+      <label for="manualSpeed">速さ <span id="manualSpeedValue">60%</span></label>
+      <input id="manualSpeed" type="range" min="20" max="100" step="10" value="60">
+    </div>
+  </div>
+  <p id="manualStatus" class="small" role="status"></p>
+  </div>
+  <!-- Random motion: the commands judged from the playing (03, or 06 in chord mode) are swapped for motions of 05
+       picked at random, so nobody knows which one comes. Only the motion running now is shown. -->
+  <div class="side-block random">
+  <div class="subhead"><h3>ランダム動作</h3><span class="subhead-note">演奏 → ?</span></div>
+  <div class="random-row">
+    <div id="randomNow" class="random-now" data-on="false" aria-live="polite">
+      <span id="randomLetter" class="random-letter">?</span>
+      <span class="random-text"><small id="randomLabel">いま実行中</small><strong id="randomName">止まっています</strong></span>
+    </div>
+    <button id="randomToggle" type="button" aria-pressed="false">ランダム動作を始める</button>
+  </div>
+  <p id="randomStatus" class="small" role="status"></p>
+  </div>
+  <div class="side-block">
+  <div class="subhead"><h3>Arduino / ESP32</h3><span class="subhead-note">USB · Bluetooth</span></div>
+  <div class="buttons serial-buttons"><button id="serialConnect">USBで接続</button><button id="bleConnect">Bluetoothで接続</button><button id="serialDisconnect" class="ghost" disabled>切断</button></div>
+  <label class="check switch"><input id="guitarLink" type="checkbox"> ギターの判定コマンド（03）を自動で送る</label>
+  <p id="serialStatus" class="small" role="status"></p>
+  <div id="serialLog" class="serial-log" aria-label="シリアル通信ログ" aria-live="off"></div>
+  </div>
 </section>
 
-<section class="panel robot" aria-labelledby="robotTitle"><div class="section-head"><h2 id="robotTitle"><span class="step">05</span> コマンドの動作とサーボ</h2><span id="serialBadge" class="badge">未接続</span></div>
-<p class="small">各コマンドに「動作コード」を書いておくと、そのコマンドが出たときにArduinoへ送られてサーボが動きます。ギターがなくても、下の仮入力でコマンドを出せます。Arduinoが未接続でもシミュレーターで確認できます。</p>
-<div class="robot-layout">
-<div class="editor">
-<div id="cmdTabs" class="cmd-tabs" role="tablist" aria-label="編集するコマンド"></div>
-<label id="motionCodeLabel" for="motionCode">コマンド A の動作コード</label>
-<textarea id="motionCode" rows="10" spellcheck="false" autocomplete="off"></textarea>
-<label class="check"><input id="motionLoop" type="checkbox"> コマンドが続く間くり返す（オフ＝1回だけ実行して最後の状態を保つ）</label>
-<p id="motionStatus" class="small" role="status"></p>
-<p class="small wire-label">Arduinoへ送る内容</p><code id="motionWire" class="wire">—</code>
-<div class="buttons"><button id="motionRun" class="primary">コマンド A を実行</button><button id="motionReset">このコマンドを初期値に戻す</button></div>
-<details><summary>動作コードの書き方</summary>
-<table class="syntax"><tbody>
-<tr><th scope="row"><code>角度 1 60 300</code></th><td>脚（角度サーボ）1を60°へ300ミリ秒かけて動かす。時間は省略可。動かしながら次の行へ進む</td></tr>
-<tr><th scope="row"><code>車輪 全部 50</code></th><td>走行サーボの速度 −100〜100（＋が前進）</td></tr>
-<tr><th scope="row"><code>待つ 200</code></th><td>200ミリ秒待つ</td></tr>
-<tr><th scope="row"><code>モード b</code></th><td>Arduinoのスケッチ axle_ver2 に入っている動き（キー操作と同じ b / w / s / z）を実行する。この1行だけで書く。b 4本で上下、w 対角ペアで前後、s 前傾・後傾（タイヤ同期）、z 前傾・後傾（車軸だけ）</td></tr>
-<tr><th scope="row"><code>1,4</code> / <code>全部</code></th><td>サーボ番号：1 左前、2 右前、3 左後、4 右後。並べて指定、または全部</td></tr>
-<tr><th scope="row"><code># メモ</code></th><td># から行末まではコメント。英語の angle / wheel / wait / all も使えます</td></tr>
-</tbody></table>
-<p class="small">1コマンドにつき展開後24命令まで。くり返す場合は「待つ」を合計50ミリ秒以上入れてください。STOPは走行サーボを止め、脚の角度はそのまま保ちます。</p>
-</details>
+<section class="module signal" id="features" aria-labelledby="featuresTitle">
+  <header class="module-head">
+    <span class="index">02</span>
+    <h2 id="featuresTitle">演奏の特徴</h2>
+    <div class="head-tools">
+      <span id="connection" class="badge">停止中</span>
+      <button class="fold" type="button" aria-expanded="true" aria-controls="features" aria-label="演奏の特徴を隠す"><i aria-hidden="true"></i></button>
+    </div>
+  </header>
+  <p id="status" role="status" aria-live="polite">G3入力かデモ演奏を開始してください。</p>
+  <div class="reading"><span id="level">−∞</span><small>dBFS<br>RMS</small></div>
+  <div class="meter" role="meter" aria-label="入力レベル" aria-valuemin="-90" aria-valuemax="0" aria-valuenow="-90"><div id="bar"></div></div>
+  <div class="scale" aria-hidden="true"><span>−90</span><span>−60</span><span>−30</span><span>0 dB</span></div>
+  <div class="metrics">
+    <div><span>演奏の強さ</span><strong id="intensity">0<small> / 100</small></strong><small id="distortion">歪み: —</small>
+      <label class="full-knob"><span>100になる音量 <output id="fullKnobValue" for="fullKnob">−15 dBFS</output></span>
+        <input id="fullKnob" type="range" min="-60" max="0" step="1" value="-15" aria-label="強く弾いた音（演奏の強さが100になる音量）dBFS。左へ回すほど小さい音で100になる"></label>
+      <small class="full-knob-hint">思い切り弾いて100付近になるように合わせます。左へ動かすと小さい音でも強さが上がります。</small></div>
+    <div><span>アタック回数</span><strong id="attacks">0</strong><small id="onsetRate">— 回/秒</small></div>
+    <div><span>推定テンポ</span><strong id="bpm">—</strong><small id="tempoStatus">コードのストロークか単音を5回以上、一定のリズムで弾くと推定</small></div>
+    <div><span>音程（単音）</span><strong id="pitch">—</strong><small id="pitchHz">和音・ノイズでは表示しません</small></div>
+    <div><span>音程の明瞭さ</span><strong id="clarity">—</strong><small>低いほどノイズ・ミュート・和音寄り</small></div>
+    <div><span>音の明るさ（重心）</span><strong id="centroid">—</strong><small>音程・感情の推定値ではありません</small></div>
+  </div>
+  <canvas id="wave" class="wave" width="900" height="160" aria-label="入力音声の波形"></canvas>
+</section>
 </div>
-<div>
-<h3>コマンドを仮入力</h3>
-<div id="commandPad" class="command-pad"></div>
-<div class="running"><span id="runCommand" class="run-letter">STOP</span><span class="run-meta"><span id="runSource" class="small">停止中</span><span id="arduinoAck" class="ack">Arduino：未接続</span></span></div>
-<label for="sequence">連続入力（コマンドと秒数。Enterで実行）</label>
-<div class="sequence"><input id="sequence" type="text" value="C 3 A 2 B 1.5 D 2 STOP" autocomplete="off"><button id="sequenceRun">連続実行</button></div>
-<p id="sequenceStatus" class="small" role="status">例：<code>A 2 B 1 STOP</code> → Aを2秒、Bを1秒、そのあと停止。</p>
-<canvas id="robotSim" class="robot-sim" width="640" height="340" aria-label="サーボの状態と推定走行のシミュレーション"></canvas>
-<div id="servoReadout" class="servo-readout" aria-label="各サーボの角度と車輪速度"></div>
-<div class="buttons sim-buttons"><button id="simReset">走行位置をリセット</button></div>
-<div class="divider"></div>
-<h3>Arduino（USBシリアル）</h3>
-<div class="buttons serial-buttons"><button id="serialConnect">Arduinoに接続</button><button id="serialDisconnect" disabled>切断</button></div>
-<label class="check"><input id="guitarLink" type="checkbox"> ギターの判定コマンド（03）を自動で送る</label>
-<p id="serialStatus" class="small" role="status"></p>
-<div id="serialLog" class="serial-log" aria-label="シリアル通信ログ" aria-live="off"></div>
-</div>
-</div>
+
+<section class="module command" id="judge" aria-labelledby="commandTitle">
+  <header class="module-head">
+    <span class="index">03</span>
+    <h2 id="commandTitle">コマンド判定</h2>
+    <p class="module-lede">奏法を判定して、割り当てたコマンドを出します。</p>
+    <div class="head-tools">
+      <span class="badge live">Live</span>
+      <button class="fold" type="button" aria-expanded="true" aria-controls="judge" aria-label="コマンド判定を隠す"><i aria-hidden="true"></i></button>
+    </div>
+  </header>
+  <div class="command-layout">
+    <div class="command-main">
+      <div class="current" id="current" data-state="silence">
+        <span class="current-label" aria-hidden="true">Now</span>
+        <span class="current-letter" id="commandLetter">STOP</span>
+        <div class="current-text"><strong id="commandName">無音（停止）</strong><small id="commandReason">音を鳴らすと判定を始めます。</small></div>
+      </div>
+      <div class="link-row"><label class="check switch"><input id="guitarLink03" type="checkbox"> この判定を Arduino へ送る</label><span id="linkStatus" class="link-status">送信オフ</span></div>
+      <h3 class="judge-h">判定する奏法</h3>
+      <div id="judgeStyles" class="game-accept judge-styles" role="group" aria-label="判定する奏法"></div>
+      <p id="judgeStylesNote" class="small judge-note">すべての奏法を判定しています。</p>
+      <table class="gesture-table">
+        <thead><tr><th scope="col">奏法</th><th scope="col">コマンド</th><th scope="col">盛り上がり</th></tr></thead>
+        <tbody id="gestureRows"></tbody>
+      </table>
+      <p id="groupNote" class="small note group-note" role="status" hidden></p>
+      <p class="small note">判定は3つです。カッティングのスコアがしきい値以上ならカッティング（一度カッティングになると、スコアがしきい値より0.2下がるまで続けます）、そうでなければ音量（演奏の強さ）で激しい演奏（大きな音）／落ち着いた演奏（1・2、小さな音）を決めます（オフの奏法は飛ばします）。同じ奏法でも、テンポが速いと（直近1.5秒に弾いた回数（コードのストロークも数えます）が奏法ごとの「盛り上がりの速さ」以上の状態が1秒続くと。初期値は激しい演奏 4・落ち着いた演奏 3・カッティング 7 回/秒。カッティングは BPM200 の8分音符までふつう、落ち着いた演奏 3 回/秒）右の列のコマンド（盛り上がり用）になり、その速さより 0.7 回/秒（1.5秒に1回分）下回ると元に戻ります。STOP 中は「送信開始の音量」（初期値 −42 dBFS）を超えるまでコマンドを出しません。短い無音（初期値0.4秒未満）では直前のコマンドを保ち、それより長い無音で STOP になります。</p>
+    </div>
+    <div class="command-viz">
+      <div class="map-link">
+        <div><strong>判定マップ</strong><small>別タブに大きく表示します。OBS でこのタブだけを録画できます。</small></div>
+        <a class="button" href="judge-map.html" target="z7-judge-map">別タブで開く <span aria-hidden="true">↗</span></a>
+      </div>
+      <figure class="figure">
+        <canvas id="liveTimeline" class="timeline" width="900" height="260" aria-label="直近10秒のコマンドと音量・音程の変化"></canvas>
+        <div class="legend" id="legend"></div>
+      </figure>
+      <h3 class="log-title">切り替え履歴</h3>
+      <ol id="commandLog" class="command-log"><li>まだありません</li></ol>
+    </div>
+  </div>
+  <details id="tuning" class="drawer"><summary>判定の調整（しきい値）</summary>
+    <div class="settings">
+      <label>無音判定 dBFS<input id="gateDb" type="number" step="1" min="-90" max="-10"></label>
+      <label>送信開始の音量 dBFS（これ以下ではコマンドを出さない）<input id="startDb" type="number" step="1" min="-90" max="0"></label>
+      <label>強く弾いた音 dBFS（この大きさで演奏の強さ100。下の「思い切り弾いて測る」で自動設定）<input id="fullDb" type="number" step="1" min="-80" max="0"></label>
+      <label>激しさのしきい値 0〜1（音量の重み1なら 0.8＝強さ62%）<input id="intenseThreshold" type="number" step=".05" min=".2" max=".95"></label>
+      <label>落ち着いた演奏1／2の境目 0〜1（激しさがこれ未満で1。0で1を使わない）<input id="quietThreshold" type="number" step=".05" min="0" max=".9"></label>
+      <label>激しさに占める音量の重み 0〜1<input id="levelWeight" type="number" step=".05" min="0" max="1"></label>
+      <label class="check"><input id="detectDistortion" type="checkbox"> 歪みを自動判定する（G3で歪みを使うときだけ）</label>
+      <label>歪みON時の音量の重み 0〜1<input id="distortedLevelWeight" type="number" step=".05" min="0" max="1"></label>
+      <label>カッティングのしきい値 0〜1<input id="cuttingThreshold" type="number" step=".05" min=".2" max="1"></label>
+      <label>カッティングの減衰 dB<input id="cuttingDecayDb" type="number" step="1" min="3" max="40"></label>
+      <label>カッティングのリズムの重み 0〜1（一定の拍に乗ったアタックほどカッティングになりやすい。0で使わない）<input id="cuttingRhythmWeight" type="number" step=".05" min="0" max="1"></label>
+      <label>切り替えの保持 秒<input id="switchHold" type="number" step=".05" min="0" max="2"></label>
+      <label>STOPまでの無音 秒<input id="silenceHold" type="number" step=".05" min=".05" max="3"></label>
+      <label>盛り上がりの速さ：激しい演奏 回/秒（直近1.5秒に弾いた回数がこれ以上で盛り上がり）<input id="intenseBodyRate" type="number" step=".5" min="1" max="8"></label>
+      <label>盛り上がりの速さ：落ち着いた演奏（1・2）回/秒<input id="calmBodyRate" type="number" step=".5" min="1" max="8"></label>
+      <label>盛り上がりの速さ：カッティング 回/秒（7＝BPM200の8分音符を超えたら）<input id="cuttingBodyRate" type="number" step=".5" min="1" max="8"></label>
+    </div>
+    <div class="buttons"><button id="measureNoise">無音を2秒測って設定</button><button id="measureFull">思い切り弾いて5秒測って設定</button><button id="resetTuning" class="ghost">初期値に戻す</button></div>
+    <p id="tuningStatus" class="small" role="status">設定とコマンドの割り当てはこのブラウザに保存されます。</p>
+  </details>
 </section>
 
-<section class="panel recording" aria-labelledby="recordTitle"><div><h2 id="recordTitle">演奏を録音</h2><p class="small">入力またはデモ演奏を開始してから録音できます（最大10分）。スピーカーの出力音量に関係なく入力音を録音します。</p></div><div class="buttons"><button id="record" disabled>録音を開始</button><button id="recordStop" disabled>録音を停止</button><button id="recordPlay" disabled>録音を再生</button></div><p id="recordStatus" class="small" role="status">録音待機中</p><audio id="playback" controls hidden></audio><a id="download" hidden>録音を保存 ↓</a></section>
-
-<section class="panel take" aria-labelledby="takeTitle"><div class="section-head"><h2 id="takeTitle"><span class="step">04</span> 演奏を通して確認</h2><span id="takeBadge" class="badge">未解析</span></div>
-<p class="small">録音・音声ファイル・デモを最後まで同じ判定にかけ、どの時点でどのコマンドが出るかを確認します。再生に合わせて現在のコマンドを表示します。</p>
-<div class="buttons take-sources"><button id="analyzeRecording" disabled>録音を解析</button><button id="analyzeDemo">デモ音源を解析</button><label class="file-button">音声ファイルを選ぶ<input id="takeFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"></label></div>
-<p id="takeStatus" class="small" role="status">解析する音源を選んでください。</p>
-<div id="takeResult" hidden>
-<div class="take-now"><div class="current small-current" id="takeCurrent" data-state="silence"><span class="current-letter" id="takeLetter">STOP</span><div><strong id="takeName">—</strong><small id="takeTime">0.00 秒</small></div></div><audio id="takeAudio" controls></audio></div>
-<canvas id="takeTimeline" class="timeline" width="900" height="260" aria-label="演奏全体のコマンドと音量・音程の変化。クリックでその位置から再生"></canvas>
-<div class="take-summary"><table><caption>コマンドごとの時間</caption><thead><tr><th scope="col">コマンド</th><th scope="col">奏法</th><th scope="col">秒</th><th scope="col">割合</th></tr></thead><tbody id="takeSummary"></tbody></table><div><p id="takeFacts" class="small"></p><a id="takeCsv" hidden>判定結果CSVを保存 ↓</a></div></div>
-</div>
+<section class="module recording" id="rec" aria-labelledby="recordTitle">
+  <header class="module-head">
+    <span class="index index-rec" aria-hidden="true">Rec</span>
+    <h2 id="recordTitle">演奏を録音</h2>
+    <p class="module-lede">入力またはデモ演奏を開始してから録音できます（最大10分）。スピーカーの出力音量に関係なく入力音を録音します。</p>
+    <div class="head-tools">
+      <button class="fold" type="button" aria-expanded="true" aria-controls="rec" aria-label="演奏を録音を隠す"><i aria-hidden="true"></i></button>
+    </div>
+  </header>
+  <div class="transport">
+    <div class="buttons"><button id="record" class="rec" disabled>録音を開始</button><button id="recordStop" disabled>録音を停止</button><button id="recordPlay" disabled>録音を再生</button></div>
+    <p id="recordStatus" class="small" role="status">録音待機中</p>
+  </div>
+  <audio id="playback" controls hidden></audio><a id="download" class="link" hidden>録音を保存 ↓</a>
 </section>
-</main><footer>GUITAR MOTION LAB <span>音声はPC内で解析します。</span></footer>
-<script type="module" src="app.js"></script></body></html>
+
+<section class="module take" id="take" aria-labelledby="takeTitle">
+  <header class="module-head">
+    <span class="index">04</span>
+    <h2 id="takeTitle">演奏を通して確認</h2>
+    <p class="module-lede">録音・音声ファイル・デモを最後まで同じ判定にかけ、どの時点でどのコマンドが出るかを確認します。再生に合わせて現在のコマンドを表示します。</p>
+    <div class="head-tools">
+      <span id="takeBadge" class="badge">未解析</span>
+      <button class="fold" type="button" aria-expanded="true" aria-controls="take" aria-label="演奏を通して確認を隠す"><i aria-hidden="true"></i></button>
+    </div>
+  </header>
+  <div class="buttons take-sources"><button id="analyzeRecording" disabled>録音を解析</button><button id="analyzeDemo">デモ音源を解析</button><label class="file-button">音声ファイルを選ぶ<input id="takeFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"></label></div>
+  <p id="takeStatus" class="small" role="status">解析する音源を選んでください。</p>
+  <div id="takeResult" hidden>
+    <div class="take-now">
+      <div class="current small-current" id="takeCurrent" data-state="silence"><span class="current-letter" id="takeLetter">STOP</span><div class="current-text"><strong id="takeName">—</strong><small id="takeTime">0.00 秒</small></div></div>
+      <audio id="takeAudio" controls></audio>
+    </div>
+    <canvas id="takeTimeline" class="timeline" width="900" height="260" aria-label="演奏全体のコマンドと音量・音程の変化。クリックでその位置から再生"></canvas>
+    <div class="take-summary">
+      <table><caption>コマンドごとの時間</caption><thead><tr><th scope="col">コマンド</th><th scope="col">奏法</th><th scope="col">秒</th><th scope="col">割合</th></tr></thead><tbody id="takeSummary"></tbody></table>
+      <div><p id="takeFacts" class="small"></p><a id="takeCsv" class="link" hidden>判定結果CSVを保存 ↓</a></div>
+    </div>
+  </div>
+</section>
+
+<section class="module robot" id="robot" aria-labelledby="robotTitle">
+  <header class="module-head">
+    <span class="index">05</span>
+    <h2 id="robotTitle">演奏とコマンドの動作</h2>
+    <p class="module-lede">「演奏」は 03 で判定する奏法、「コマンド」（A〜Z）はラジコンの動きです。演奏ごとに、ふつうのときと盛り上がったときに送るコマンドを選びます。コマンドには「動作コード」を書いておくと、そのコマンドが出たときに Arduino へ送られてサーボが動きます。ギターがなくても、仮入力でコマンドを出せます。</p>
+    <div class="head-tools">
+      <span id="serialBadge" class="badge">未接続</span>
+      <button class="fold" type="button" aria-expanded="true" aria-controls="robot" aria-label="演奏とコマンドの動作を隠す"><i aria-hidden="true"></i></button>
+    </div>
+  </header>
+  <div class="style-strip">
+    <div class="style-top"><h3>演奏と動き</h3><label class="check switch group-switch"><input id="groupOn" type="checkbox"> 3つに分けてランダムに動かす</label><div id="styleStatus" class="style-status" role="status"></div></div>
+    <div class="style-list">
+      <div class="style-head" aria-hidden="true"><span>演奏</span><span>ふつう</span><span>盛り上がり</span><span></span></div>
+      <div id="styleRows" aria-label="演奏ごとに送る動き"></div>
+    </div>
+    <p class="small note">「3つに分けてランダムに動かす」がオンのときは、激しい演奏・落ち着いた演奏（1・2）・カッティングの3つに動きを振り分け、その演奏が判定されるたびに、振り分けた動きからランダムに1つを選んで送ります（同じ演奏が続くときは、その動きを3回（1回が3秒以上の長い動きは1回）くり返したら、同じ分類の動きからまたランダムに選び直します。直前の動きはなるべく避けます）。行を開いて、A〜Z を押して入れる・外すを切り替えます。オフのときは奏法ごとに1つのコマンドを送ります（行を開くと、動きの図・動きの変更・テスト実行ができます）。図を押すと、そのコマンドの動作コードを下で編集できます。</p>
+  </div>
+  <div class="robot-layout">
+    <div class="pane pane-list">
+      <h3 class="pane-title">コマンド（動き） <span>A–Z</span></h3>
+      <div id="cmdTabs" class="cmd-tabs" role="tablist" aria-label="編集するコマンド"></div>
+    </div>
+    <div class="pane editor">
+      <label id="motionCodeLabel" class="pane-title" for="motionCode">コマンド A の動作コード</label>
+      <textarea id="motionCode" rows="9" spellcheck="false" autocomplete="off"></textarea>
+      <label class="check"><input id="motionLoop" type="checkbox"> コマンドが続く間くり返す（オフ＝1回だけ実行して最後の状態を保つ）</label>
+      <p id="motionStatus" class="small" role="status"></p>
+      <p class="small wire-label">Arduino へ送る内容</p><code id="motionWire" class="wire">—</code>
+      <div class="buttons"><button id="motionRun" class="primary">コマンド A を実行</button><button id="motionReset" class="ghost">このコマンドを初期値に戻す</button></div>
+      <details class="drawer"><summary>動作コードの書き方</summary>
+        <table class="syntax"><tbody>
+          <tr><th scope="row"><code>角度 1 60 300</code></th><td>脚（角度サーボ）1を60°へ300ミリ秒かけて動かす。時間は省略可。動かしながら次の行へ進む</td></tr>
+          <tr><th scope="row"><code>車輪 全部 50</code></th><td>走行サーボの速度 −100〜100（＋が前進）</td></tr>
+          <tr><th scope="row"><code>待つ 200</code></th><td>200ミリ秒待つ</td></tr>
+          <tr><th scope="row"><code>モード b</code></th><td>Arduinoのスケッチ axle_ver2 に入っている動き（キー操作と同じ b / w / s / z / k / j / v / h）を実行する。この1行だけで書く。b 4本で上下、w 対角ペアで前後、s 前傾・後傾（タイヤ同期）、z 前傾・後傾（車軸だけ）、k 対角ペアで歩いて一歩ずつ前進、j k より脚を速く・タイヤを控えめに、v k の後退版、h 右前の脚を挙げて下ろす</td></tr>
+          <tr><th scope="row"><code>1,4</code> / <code>全部</code></th><td>サーボ番号：1 左前、2 右前、3 左後、4 右後。並べて指定、または全部</td></tr>
+          <tr><th scope="row">axle_ver2 で</th><td>角度・車輪・待つは版 7 から実行できます（それより古い版では「非対応」と表示）。角度は Arduino のサーボの角度そのままで、初期姿勢は 1 左前 60°・2 右前 60°・3 左後 120°・4 右後 120°。前へ振るのは 1・3 が −、2・4 が ＋ の向きです。脚を動かすとタイヤも合わせて回り、速すぎる指定は自動でゆっくりになります。接続したときにページが動作コードをロボットに覚えさせるので、演奏中は短い命令だけで切り替わります</td></tr>
+          <tr><th scope="row"><code># メモ</code></th><td># から行末まではコメント。英語の angle / wheel / wait / all も使えます</td></tr>
+        </tbody></table>
+        <p class="small">1コマンドにつき展開後24命令まで。くり返す場合は「待つ」を合計50ミリ秒以上入れてください。STOPは走行サーボを止め、脚の角度はそのまま保ちます。</p>
+      </details>
+    </div>
+    <div class="pane pane-side">
+      <div class="side-block">
+      <h3 class="pane-title">仮入力</h3>
+      <div id="commandPad" class="command-pad"></div>
+      <div class="running"><span id="runCommand" class="run-letter">STOP</span><span class="run-meta"><span id="runSource" class="small">停止中</span><span id="arduinoAck" class="ack">Arduino：未接続</span></span></div>
+      <label for="sequence">連続入力（コマンドと秒数。Enterで実行）</label>
+      <div class="sequence"><input id="sequence" type="text" value="C 3 A 2 B 1.5 D 2 STOP" autocomplete="off"><button id="sequenceRun">連続実行</button></div>
+      <p id="sequenceStatus" class="small" role="status">例：<code>A 2 B 1 STOP</code> → Aを2秒、Bを1秒、そのあと停止。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="module chord-card" id="chord" aria-labelledby="chordTitle">
+  <header class="module-head">
+    <span class="index">06</span>
+    <h2 id="chordTitle">コードで動かす</h2>
+    <p class="module-lede">ストロークしたコード（和音）を判定して、コードごとに決めたコマンドを送ります。一覧のコードとコマンドは自由に変えられ、このブラウザに保存されます。</p>
+    <div class="head-tools">
+      <span id="chordBadge" class="badge">待機中</span>
+      <button class="fold" type="button" aria-expanded="true" aria-controls="chord" aria-label="コードで動かすを隠す"><i aria-hidden="true"></i></button>
+    </div>
+  </header>
+  <details class="drawer chord-fold chord-game-fold" id="chordGameFold"><summary>コード進行で遊ぶ（練習ゲーム）<span class="subhead-note">play</span></summary>
+  <p class="small">コード進行を選んで「スタート」。弾くコードが押さえる場所と一緒に光り、次のコードがうっすら光ります。弾けたコードには評価が付きます。「自分のペース」は弾けたら次へ進み、「テンポに合わせる」は1小節（4拍）ごとに次のコードへ進み、拍にどれだけ合わせてストロークできたかで点数が決まります（違うコードの小節は0点）。</p>
+  <div class="cg-controls">
+    <label>コード進行<select id="cgProg"></select></label>
+    <label>遊び方<select id="cgMode"><option value="wait">自分のペース（弾けたら次へ）</option><option value="tempo">テンポに合わせる（1コード4拍）</option></select></label>
+    <label class="check"><input id="cgDemo" type="checkbox"> お手本の音を鳴らす（ギターなしで試す）</label>
+    <label class="check"><input id="cgRobot" type="checkbox" checked> 遊んでいる間ラジコンも動かす（下の「コードとコマンド」のコマンドを送信）</label>
+    <label class="check" id="cgClickWrap" hidden><input id="cgClick" type="checkbox" checked> クリック音</label>
+    <div class="cg-buttons"><button id="cgStart" type="button" class="primary">スタート</button><button id="cgStop" type="button" class="ghost" disabled>やめる</button></div>
+  </div>
+  <div class="cg-play">
+  <div class="cg-stage" id="cgStage" data-state="idle">
+    <div class="cg-now" id="cgNow" aria-live="polite"></div>
+    <div class="cg-score" id="cgScore"></div>
+  </div>
+  <div class="cg-metro" id="cgMetro" data-state="idle" hidden>
+    <p class="cg-metro-label" id="cgMetroLabel"></p>
+    <div class="cg-metro-num" id="cgBeatNum" aria-live="off">1</div>
+    <div class="cg-metro-dots" id="cgBeatDots" aria-hidden="true"></div>
+    <p class="cg-metro-hit" id="cgHit" aria-live="polite"></p>
+    <div class="cg-metro-tempo">
+      <button type="button" class="cg-round" id="cgBpmDown" aria-label="テンポを1下げる">−</button>
+      <input id="cgBpm" type="range" min="40" max="200" step="1" value="80" aria-label="テンポ（BPM）">
+      <button type="button" class="cg-round" id="cgBpmUp" aria-label="テンポを1上げる">＋</button>
+    </div>
+    <p class="cg-metro-bpm"><b id="cgBpmShow">80</b> BPM</p>
+    <p class="cg-metro-note" id="cgBpmNote"></p>
+  </div>
+  </div>
+  <ol class="cg-lane" id="cgLane" aria-label="コード進行（光っているコードを弾きます）"></ol>
+  <p id="cgStatus" class="small" role="status"></p>
+  </details>
+  <div class="scale-layout">
+    <div class="scale-play">
+      <div class="chord-stage" id="chordStage" data-active="false">
+        <span class="game-label" aria-hidden="true">Chord</span>
+        <p class="chord-now" aria-live="polite"><strong id="chordName">—</strong><b id="chordCommand">STOP</b></p>
+        <p id="chordType" class="chord-type">無音</p>
+        <p id="chordWhy" class="chord-why"></p>
+        <ol id="chordChroma" class="chord-chroma" aria-label="聞こえている音の強さ（C〜B。コードの音が光ります）"></ol>
+      </div>
+      <div class="scale-demos">
+        <button id="chordDemo" type="button" class="ghost">一覧のコードを順に鳴らす</button>
+        <button id="chordDemoStop" type="button" class="ghost" disabled>デモを止める</button>
+      </div>
+      <p id="chordDemoStatus" class="small" role="status"></p>
+      <div class="game-controls">
+        <label class="check switch"><input id="chordOn" type="checkbox"> コードで動かす（コードモード）</label>
+      </div>
+      <p class="small game-mode-note">オンの間は 03 の判定の代わりに、ここのコードのコマンドを送ります。</p>
+      <p class="small note">クリーンの音で、コードを鳴らしたまま（ストローク）にすると判定しやすくなります。歪ませた音・カッティング（ブラッシング）・単音はコードになりません。パワーコードは3度がないので、メジャーかマイナーかは決まりません。</p>
+    </div>
+    <div class="scale-edit">
+      <h3 class="game-h">判定するコードの種類</h3>
+      <div id="chordTypes" class="game-accept" role="group" aria-label="判定するコードの種類"></div>
+      <p class="small game-mode-note">オフの種類は、近い種類として判定します（セブンスをオフにすると G7 は G）。使わない種類をオフにすると、判定が安定します。</p>
+      <details class="drawer chord-fold" id="chordProgFold"><summary>有名なコード進行（例）<span class="subhead-note">examples</span></summary>
+      <p class="small">それぞれのコードを弾くと、いまの一覧で送られるコマンドを並べています。「鳴らす」で合成音を順にストロークします（2秒ずつ・くり返し）。一覧にないコードは「そのほかのコード」のコマンドになります。</p>
+      <div id="chordProgs" class="chord-progs"></div>
+      <p id="chordProgStatus" class="small" role="status"></p>
+      </details>
+      <details class="drawer chord-fold" id="chordListFold" open><summary>コードとコマンド<span class="subhead-note">12 slots</span></summary>
+      <div id="chordRows" class="chord-rows"></div>
+      <button id="chordAdd" type="button" class="ghost chord-add">＋ コードを追加</button>
+      <p id="chordEditStatus" class="small" role="status"></p>
+      <div id="chordFallbacks" class="chord-rows"></div>
+      </details>
+      <details class="drawer scale-drawer"><summary>判定の調整</summary>
+      <p class="small">直近 0.17 秒ほどの音を12音（C〜B）の強さにまとめ、各コードの形（倍音を含む）といちばん近いものを選びます。近さが一致度のしきい値に届かない音と、単音に近い音はコードなしです。新しいコードが切り替えの時間だけ続くと切り替わり、コードなしの時間が続くとコードなしになります。</p>
+      <div class="scale-tuning">
+        <label>切り替えに必要な時間（秒）<input id="chordHold" type="number" min=".05" max="2" step=".05"></label>
+        <label>コードなしになるまでの時間（秒）<input id="chordRelease" type="number" min=".1" max="5" step=".1"></label>
+        <label>一致度のしきい値（0.5〜0.99）<input id="chordMinScore" type="number" min=".5" max=".99" step=".01"></label>
+      </div>
+      <button id="chordReset" class="ghost">06 の設定を初期値に戻す</button>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <span class="brand-name">Z7B</span>
+  <span>音声はこの PC の中で解析します。</span>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
