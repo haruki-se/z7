@@ -94,7 +94,7 @@ export const BODY_DRIVE = Object.freeze({interval: 350, move: 300});
 // from version 2.
 export const FIRMWARE = Object.freeze({
   servo_runner: Object.freeze({modes: false, ops: true, bodyOps: false, namesFrom: 2}),
-  axle_ver2: Object.freeze({modes: true, ops: false, opsFrom: 7, storeFrom: 7, driveFrom: 8, bodyFrom: 2, bodyOpsFrom: 10, bodyAngleFrom: 12, modeFrom: Object.freeze({k: 3, j: 4, v: 5, h: 6, a: 9}), namesFrom: 11})
+  axle_ver2: Object.freeze({modes: true, ops: false, opsFrom: 7, storeFrom: 7, driveFrom: 8, bodyFrom: 2, bodyOpsFrom: 10, bodyAngleFrom: 12, startPoseFrom: 13, modeFrom: Object.freeze({k: 3, j: 4, v: 5, h: 6, a: 9}), namesFrom: 11})
 });
 // Whether this sketch (name and version from READY) keeps 動作コード sent with DEF, so RUN <letter> alone starts it.
 export const canDrive = (firmware, version) => !!FIRMWARE[firmware]?.driveFrom && Number(version) >= FIRMWARE[firmware].driveFrom;
@@ -270,6 +270,51 @@ export const LETTER_PROGRAMS = Object.freeze({
   Y: {loop: true, code: "# ごろん：寝転がって甘えるように、体を左へ、右へとゆっくり傾けて揺れる\n角度 1 30 900\n角度 3 150 900\n待つ 1300\n角度 1 60 900\n角度 3 120 900\n角度 2 90 900\n角度 4 90 900\n待つ 1300\n角度 2 60 900\n角度 4 120 900\n待つ 600"},
   Z: {loop: true, code: "# 見回り：なわばりを見回るように、左前へ弧を描いて出て立ち止まり、同じ道をバックで戻る。右前へも同じように出て戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 30\n車輪 2,4 60\n待つ 1500\n車輪 全部 0\n待つ 700\n車輪 全部 -30\n車輪 2,4 -60\n待つ 1500\n車輪 全部 0\n待つ 300\n車輪 全部 60\n車輪 2,4 30\n待つ 1500\n車輪 全部 0\n待つ 700\n車輪 全部 -60\n車輪 2,4 -30\n待つ 1500\n車輪 全部 0\n待つ 500"}
 });
+// HypeUp (激しい演奏の盛り上がり) since 2026-12-22, all nine made again to travel more (on request), then five more that go
+// farther (HypeUp_10-14): each drives out at full speed (or near it) for 6-16 cm, turning or not, and comes back the same way reversed, swinging the body (揺らし).
+// The ones before mostly stayed in place (OLD_HYPE_UP); three of them stay as the practice game's rewards, which must
+// not leave the robot somewhere else when cut short (GAME_REWARD_PROGRAMS: Game_08-10).
+export const HYPE_UP_PROGRAMS = Object.freeze([
+  "# 全力疾走：低く構えて全速で前へ長く駆け、急ブレーキで伸び上がってから、全速のバックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 200\n角度 2 85 200\n角度 3 145 200\n角度 4 95 200\n待つ 250\n車輪 全部 100\n待つ 1200\n車輪 全部 0\n角度 1 80 150\n角度 2 40 150\n角度 3 100 150\n角度 4 140 150\n待つ 500\n車輪 全部 -100\n待つ 1200\n車輪 全部 0\n角度 1 60 200\n角度 2 60 200\n角度 3 120 200\n角度 4 120 200\n待つ 400",
+  "# しっぽ追いダッシュ：前へ駆け出して右へくるくる回り、前脚でちょいちょいしてから、左へ回り戻してバックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n待つ 900\n車輪 2,4 -100\n待つ 1300\n車輪 全部 0\n角度 1 30 200\n角度 2 90 200\n待つ 300\n角度 1 60 200\n角度 2 60 200\n待つ 300\n車輪 全部 -100\n車輪 2,4 100\n待つ 1300\n車輪 2,4 -100\n待つ 900\n車輪 全部 0\n待つ 300",
+  "# やんのか跳び：背中を丸めて伸び上がり、右前、左前へとジグザグに跳ねて詰め寄り、同じ跳び方で後ろへ下がる（ボディを揺らしながら）\n揺らし\n角度 1 80 300\n角度 2 40 300\n角度 3 100 300\n角度 4 140 300\n待つ 300\n車輪 全部 100\n車輪 2,4 25\n待つ 500\n車輪 全部 25\n車輪 2,4 100\n待つ 500\n車輪 全部 -25\n車輪 2,4 -100\n待つ 500\n車輪 全部 -100\n車輪 2,4 -25\n待つ 500\n車輪 全部 0\n待つ 300",
+  "# 駆け回る：右へ大きく弧を描いて全速で駆けてはバックで戻り、左へも同じように駆けて戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n車輪 2,4 35\n待つ 1400\n車輪 全部 0\n待つ 200\n車輪 全部 -100\n車輪 2,4 -35\n待つ 1400\n車輪 全部 0\n待つ 200\n車輪 全部 100\n車輪 1,3 35\n待つ 1400\n車輪 全部 0\n待つ 200\n車輪 全部 -100\n車輪 1,3 -35\n待つ 1400\n車輪 全部 0\n待つ 300",
+  "# 跳ねて進んでくるり：前脚で弾みながら前へ進み、その場で右へくるっと回って左へ回り戻し、すーっとバックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 90\n角度 1 35 120\n角度 2 85 120\n待つ 250\n角度 1 80 120\n角度 2 40 120\n待つ 250\n角度 1 35 120\n角度 2 85 120\n待つ 250\n角度 1 60 120\n角度 2 60 120\n待つ 250\n車輪 2,4 -90\n待つ 700\n車輪 全部 -90\n車輪 2,4 90\n待つ 700\n車輪 2,4 -90\n待つ 1000\n車輪 全部 0",
+  "# ロデオ旋回：4本の脚を大きく振って木馬のように体をゆさぶりながら、右へ弧を描いて突進し、同じ弧をバックで戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n車輪 2,4 30\n角度 1 20 220\n角度 2 100 220\n角度 3 100 220\n角度 4 140 220\n待つ 550\n角度 1 80 220\n角度 2 40 220\n角度 3 150 220\n角度 4 90 220\n待つ 550\n車輪 全部 -100\n車輪 2,4 -30\n角度 1 20 220\n角度 2 100 220\n待つ 550\n角度 1 80 220\n角度 2 40 220\n待つ 550\n車輪 全部 0",
+  "# くるっとハイタッチ：前へ駆け寄って右へくるっと向きを変え、右後ろの脚で支えて右前の脚を高く挙げて下ろし、向きを戻してバックで戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n待つ 900\n車輪 2,4 -100\n待つ 600\n車輪 全部 0\n角度 4 140 200\n待つ 250\n角度 2 170 300\n待つ 450\n角度 2 60 300\n待つ 350\n角度 4 120 200\n車輪 全部 -100\n車輪 2,4 100\n待つ 600\n車輪 2,4 -100\n待つ 900\n車輪 全部 0\n待つ 300",
+  "# ブレイクダンス：対角の脚を振り回しながら、右へ円を描いて回り進み、同じ円を逆にたどって戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n車輪 2,4 10\n角度 1 30 200\n角度 4 150 200\n待つ 400\n角度 1 60 200\n角度 4 120 200\n角度 2 90 200\n角度 3 90 200\n待つ 400\n角度 2 60 200\n角度 3 120 200\n待つ 400\n車輪 全部 -100\n車輪 2,4 -10\n角度 1 30 200\n角度 4 150 200\n待つ 600\n角度 1 60 200\n角度 4 120 200\n待つ 600\n車輪 全部 0",
+  "# 暴れ馬：前脚で低く踏んばり、後ろ脚を蹴り上げながら右へ振り回すように跳ねて向きを変え、蹴り上げながら跳ね戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n待つ 200\n車輪 全部 100\n車輪 2,4 20\n角度 3 165 120\n角度 4 75 120\n待つ 550\n角度 3 120 120\n角度 4 120 120\n待つ 550\n車輪 全部 -100\n車輪 2,4 -20\n角度 3 165 120\n角度 4 75 120\n待つ 550\n角度 3 120 120\n角度 4 120 120\n待つ 550\n車輪 全部 0\n角度 1 60 200\n角度 2 60 200",
+  // HypeUp_10-14 (2026-12-22, on request): about 1.5 times as far again (14-16 cm). 10 spins fast on the spot (about a
+  // turn each way), 11 walks forward on the diagonal gait while the tires roll.
+  "# 高速スピン：全速で前へ駆け出し、脚を広げてその場で右へ素早く1回転ほど回り、左へ素早く回り戻してから、全速のバックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n待つ 1400\n車輪 2,4 -100\n角度 1 35 150\n角度 2 85 150\n角度 3 145 150\n角度 4 95 150\n待つ 1500\n車輪 全部 -100\n車輪 2,4 100\n待つ 1500\n車輪 2,4 -100\n角度 1 60 150\n角度 2 60 150\n角度 3 120 150\n角度 4 120 150\n待つ 1400\n車輪 全部 0\n待つ 300",
+  "# 歩いて前進：対角の脚を交互に大きく踏み出して、歩くように全速で前へ進み、そのまま全速のバックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n角度 1 40 250\n角度 4 140 250\n角度 2 40 250\n角度 3 140 250\n待つ 350\n角度 1 80 250\n角度 4 100 250\n角度 2 80 250\n角度 3 100 250\n待つ 350\n角度 1 40 250\n角度 4 140 250\n角度 2 40 250\n角度 3 140 250\n待つ 350\n角度 1 80 250\n角度 4 100 250\n角度 2 80 250\n角度 3 100 250\n待つ 350\n車輪 全部 -100\n待つ 1400\n車輪 全部 0",
+  "# ジグザグ大行進：右へ、左へと大きな弧をつないで全速で遠くまで進み、同じ道を逆にたどって元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n車輪 2,4 45\n待つ 1000\n車輪 全部 45\n車輪 2,4 100\n待つ 1000\n車輪 全部 0\n待つ 300\n車輪 全部 -45\n車輪 2,4 -100\n待つ 1000\n車輪 全部 -100\n車輪 2,4 -45\n待つ 1000\n車輪 全部 0\n待つ 300",
+  "# 二段ダッシュ：低く構えて全速で飛び出し、伸び上がって右へくるっと向きを変えてから、さらに駆け、同じ道をバックで戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n車輪 全部 100\n待つ 800\n車輪 2,4 -100\n角度 1 80 150\n角度 2 40 150\n待つ 500\n車輪 2,4 100\n待つ 800\n車輪 全部 -100\n角度 1 60 200\n角度 2 60 200\n待つ 800\n車輪 2,4 100\n待つ 500\n車輪 2,4 -100\n待つ 800\n車輪 全部 0\n待つ 300",
+  "# 大回りドリフト：脚を振り上げて右へ大きな弧を描いて全速で駆け抜け、同じ弧を逆にたどって戻る。左へも同じように駆けて戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n車輪 2,4 55\n角度 1 30 200\n角度 4 150 200\n待つ 1800\n車輪 全部 -100\n車輪 2,4 -55\n待つ 1800\n車輪 全部 55\n車輪 2,4 100\n角度 1 60 200\n角度 4 120 200\n待つ 1800\n車輪 全部 -55\n車輪 2,4 -100\n待つ 1800\n車輪 全部 0\n待つ 300"
+]);
+// Later the same day (on request) turning went into the ones that only went forward and back (05 06 07 09 13; 01 and
+// 11 stay straight). What they were before that: a saved copy of one takes the default of now (REPLACED_PROGRAMS).
+const STRAIGHT_HYPE_UP = {
+  HypeUp_05: "# 跳ねて進む：前脚で弾むように縮んでは伸び上がりながら前へ進み、すーっとバックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 90\n角度 1 35 120\n角度 2 85 120\n待つ 250\n角度 1 80 120\n角度 2 40 120\n待つ 250\n角度 1 35 120\n角度 2 85 120\n待つ 250\n角度 1 80 120\n角度 2 40 120\n待つ 250\n車輪 全部 -90\n角度 1 60 200\n角度 2 60 200\n待つ 1000\n車輪 全部 0\n待つ 300",
+  HypeUp_06: "# ロデオ突進：4本の脚を大きく前へ、後ろへと振って木馬のように体をゆさぶりながら、前へ突進してバックで戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n角度 1 20 220\n角度 2 100 220\n角度 3 100 220\n角度 4 140 220\n待つ 400\n角度 1 80 220\n角度 2 40 220\n角度 3 150 220\n角度 4 90 220\n待つ 400\n車輪 全部 -100\n角度 1 20 220\n角度 2 100 220\n角度 3 100 220\n角度 4 140 220\n待つ 400\n角度 1 80 220\n角度 2 40 220\n角度 3 150 220\n角度 4 90 220\n待つ 400\n車輪 全部 0\n待つ 200",
+  HypeUp_07: "# ハイタッチ行進：前へ駆け寄って止まり、右後ろの脚で支えて右前の脚を高く挙げて振り、下ろしてバックで戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 100\n待つ 900\n車輪 全部 0\n角度 4 140 200\n待つ 250\n角度 2 170 300\n待つ 350\n角度 2 130 150\n待つ 200\n角度 2 170 150\n待つ 300\n角度 2 60 300\n待つ 350\n角度 4 120 200\n車輪 全部 -100\n待つ 900\n車輪 全部 0\n待つ 300",
+  HypeUp_09: "# 暴れ馬：前脚で低く踏んばり、後ろ脚を蹴り上げながら全速で前へ跳ね、蹴り上げながら全速で後ろへ跳ね戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n待つ 200\n車輪 全部 100\n角度 3 165 120\n角度 4 75 120\n待つ 400\n角度 3 120 120\n角度 4 120 120\n待つ 400\n車輪 全部 -100\n角度 3 165 120\n角度 4 75 120\n待つ 400\n角度 3 120 120\n角度 4 120 120\n待つ 400\n車輪 全部 0\n角度 1 60 200\n角度 2 60 200\n待つ 300",
+  HypeUp_13: "# 二段ダッシュ：低く構えて全速で前へ飛び出し、一瞬前脚で伸び上がってから、もう一度低く構えてさらに前へ駆け、全速のバックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 200\n角度 2 85 200\n角度 3 145 200\n角度 4 95 200\n待つ 200\n車輪 全部 100\n待つ 800\n車輪 全部 0\n角度 1 80 150\n角度 2 40 150\n待つ 350\n角度 1 35 150\n角度 2 85 150\n車輪 全部 100\n待つ 800\n車輪 全部 -100\n角度 1 60 200\n角度 2 60 200\n角度 3 120 200\n角度 4 120 200\n待つ 1600\n車輪 全部 0\n待つ 300",
+};
+// HypeUp_01-09 until 2026-12-22: the letters D G N, then the six of 2026-12-21. Code saved as one of them takes the
+// default of now (REPLACED_PROGRAMS, robot-ui.js loadPrograms).
+const OLD_NEW_HYPE_UP = [
+    "# 駆け回る：右へ大きく弧を描いて駆けてはバックで戻り、左へも同じように駆けて戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 90\n車輪 2,4 40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 -90\n車輪 2,4 -40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 90\n車輪 1,3 40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 -90\n車輪 1,3 -40\n待つ 900\n車輪 全部 0\n待つ 300",
+    "# 跳ねる：低く縮んではぐっと伸び上がるのを、弾むようにくり返す（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n角度 3 145 150\n角度 4 95 150\n待つ 220\n角度 1 80 120\n角度 2 40 120\n角度 3 100 120\n角度 4 140 120\n待つ 260",
+    "# ロデオ：4本の脚を大きく前へ、後ろへと振って、木馬のように体を前後にゆさぶる（ボディを揺らしながら）\n揺らし\n角度 1 20 220\n角度 2 100 220\n角度 3 100 220\n角度 4 140 220\n待つ 300\n角度 1 80 220\n角度 2 40 220\n角度 3 150 220\n角度 4 90 220\n待つ 300",
+    "# ハイタッチ：右後ろの脚で支えて、右前の脚を高く挙げては下ろすのをくり返す（ボディを揺らしながら・スケッチの ah キー）\nモード ah",
+    "# ブレイクダンス：対角の脚を大きく振り回しながら、その場で右へ回り、左へ回って戻る（ボディを揺らしながら）\n揺らし\n車輪 1,3 70\n車輪 2,4 -70\n角度 1 30 200\n角度 4 150 200\n角度 2 30 200\n角度 3 150 200\n待つ 300\n角度 全部 90 200\n待つ 300\n車輪 1,3 -70\n車輪 2,4 70\n角度 1 30 200\n角度 4 150 200\n角度 2 30 200\n角度 3 150 200\n待つ 300\n角度 全部 90 200\n待つ 300\n車輪 全部 0\n待つ 200",
+    "# 暴れ馬：後ろ脚で蹴り上げながら前へ跳ね、もう一度蹴り上げながら後ろへ跳ね戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n待つ 200\n車輪 全部 80\n角度 3 165 120\n角度 4 75 120\n待つ 250\n車輪 全部 0\n角度 3 120 150\n角度 4 120 150\n待つ 250\n車輪 全部 -80\n角度 3 165 120\n角度 4 75 120\n待つ 250\n車輪 全部 0\n角度 3 120 150\n角度 4 120 150\n待つ 250\n角度 1 60 200\n角度 2 60 200\n待つ 300"
+];
+const OLD_HYPE_UP = () => [LETTER_PROGRAMS.D.code, LETTER_PROGRAMS.G.code, LETTER_PROGRAMS.N.code, ...OLD_NEW_HYPE_UP];
+// The practice game's rewards for combos and a clear (chord-game.js DEFAULT_REWARDS): HypeUp_05 跳ねる, 06 ロデオ and
+// 01 4本同時に上下＋揺らし until 2026-12-22, in place (no tires). They loop, unlike the game's other reactions.
+const GAME_REWARD_PROGRAMS = () => [OLD_NEW_HYPE_UP[1], OLD_NEW_HYPE_UP[2], LETTER_PROGRAMS.D.code];
 // The motions added on 2026-12-21, per set (COMMAND_SETS): after the old ones of each set. 3 more for each style
 // and 6 more for each style built up. Made like those before: Hype fast and big (full-speed tires, quick legs), Chill
 // slow (leg moves of 1 s and more, tires at 30-35), Groove on a beat (short quick moves, about 150-250 ms); every ...Up
@@ -281,14 +326,7 @@ export const NEW_PROGRAMS = Object.freeze({
     "# ジグザグ：右へ、左へと弧を描きながら全速で前へ駆け、同じ道を逆にたどって元の場所へ戻る\n車輪 全部 100\n車輪 2,4 40\n待つ 350\n車輪 全部 100\n車輪 1,3 40\n待つ 350\n車輪 全部 0\n待つ 300\n車輪 全部 -100\n車輪 1,3 -40\n待つ 350\n車輪 全部 -100\n車輪 2,4 -40\n待つ 350\n車輪 全部 0\n待つ 400",
     "# 後ろ脚キック：前脚で低く踏んばり、両方の後ろ脚で後ろへ素早く3回蹴り上げる\n角度 1 35 200\n角度 2 85 200\n待つ 250\n角度 3 165 120\n角度 4 75 120\n待つ 180\n角度 3 120 120\n角度 4 120 120\n待つ 180\n角度 3 165 120\n角度 4 75 120\n待つ 180\n角度 3 120 120\n角度 4 120 120\n待つ 180\n角度 3 165 120\n角度 4 75 120\n待つ 180\n角度 3 120 120\n角度 4 120 120\n待つ 250\n角度 1 60 250\n角度 2 60 250\n待つ 450"
   ]),
-  hypeUp: Object.freeze([
-    "# 駆け回る：右へ大きく弧を描いて駆けてはバックで戻り、左へも同じように駆けて戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 90\n車輪 2,4 40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 -90\n車輪 2,4 -40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 90\n車輪 1,3 40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 -90\n車輪 1,3 -40\n待つ 900\n車輪 全部 0\n待つ 300",
-    "# 跳ねる：低く縮んではぐっと伸び上がるのを、弾むようにくり返す（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n角度 3 145 150\n角度 4 95 150\n待つ 220\n角度 1 80 120\n角度 2 40 120\n角度 3 100 120\n角度 4 140 120\n待つ 260",
-    "# ロデオ：4本の脚を大きく前へ、後ろへと振って、木馬のように体を前後にゆさぶる（ボディを揺らしながら）\n揺らし\n角度 1 20 220\n角度 2 100 220\n角度 3 100 220\n角度 4 140 220\n待つ 300\n角度 1 80 220\n角度 2 40 220\n角度 3 150 220\n角度 4 90 220\n待つ 300",
-    "# ハイタッチ：右後ろの脚で支えて、右前の脚を高く挙げては下ろすのをくり返す（ボディを揺らしながら・スケッチの ah キー）\nモード ah",
-    "# ブレイクダンス：対角の脚を大きく振り回しながら、その場で右へ回り、左へ回って戻る（ボディを揺らしながら）\n揺らし\n車輪 1,3 70\n車輪 2,4 -70\n角度 1 30 200\n角度 4 150 200\n角度 2 30 200\n角度 3 150 200\n待つ 300\n角度 全部 90 200\n待つ 300\n車輪 1,3 -70\n車輪 2,4 70\n角度 1 30 200\n角度 4 150 200\n角度 2 30 200\n角度 3 150 200\n待つ 300\n角度 全部 90 200\n待つ 300\n車輪 全部 0\n待つ 200",
-    "# 暴れ馬：後ろ脚で蹴り上げながら前へ跳ね、もう一度蹴り上げながら後ろへ跳ね戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n待つ 200\n車輪 全部 80\n角度 3 165 120\n角度 4 75 120\n待つ 250\n車輪 全部 0\n角度 3 120 150\n角度 4 120 150\n待つ 250\n車輪 全部 -80\n角度 3 165 120\n角度 4 75 120\n待つ 250\n車輪 全部 0\n角度 3 120 150\n角度 4 120 150\n待つ 250\n角度 1 60 200\n角度 2 60 200\n待つ 300"
-  ]),
+  hypeUp: Object.freeze(HYPE_UP_PROGRAMS.slice(3)),  // since 2026-12-22: eleven (HYPE_UP_PROGRAMS); the six of 2026-12-21: OLD_HYPE_UP
   chill: Object.freeze([
     "# あくび：前脚をゆっくり前へ投げ出して腰を高く上げ、大きく伸びをしてから、ゆっくり戻る\n角度 1 25 1400\n角度 2 95 1400\n角度 3 100 1400\n角度 4 140 1400\n待つ 2200\n角度 1 60 1400\n角度 2 60 1400\n角度 3 120 1400\n角度 4 120 1400\n待つ 2000",
     "# 毛づくろい：左後ろの脚で支えて左前の脚をゆっくり挙げ、なめるように小さく上下させてから下ろす\n角度 3 100 400\n待つ 450\n角度 1 5 900\n待つ 1000\n角度 1 25 600\n待つ 700\n角度 1 5 600\n待つ 700\n角度 1 25 600\n待つ 700\n角度 1 5 600\n待つ 900\n角度 1 60 900\n待つ 900\n角度 3 120 400\n待つ 600",
@@ -382,16 +420,22 @@ const OLD_GAME = [
 ];
 export const REPLACED_GAME_PROGRAMS = Object.freeze(Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n, i) =>
   [`Game_0${n}`, Object.freeze(OLD_GAME.map(set => set[i]).filter(Boolean))])));
-// Letter -> its name now (the same motion).
+// Letter -> its name now (the same motion; for D G N, HypeUp_01-03, the motion until 2026-12-22).
 export const LETTER_NAMES = Object.freeze(Object.fromEntries(COMMAND_SETS.flatMap(set => [...LETTERS_BY_SET[set.id]].map((letter, i) => [letter, commandId(set.id, i + 1)]))));
 // The default programs: per set, the old motions (by their letters), then the new ones.
+// HypeUp: all nine of HYPE_UP_PROGRAMS since 2026-12-22 (its letters D G N name what HypeUp_01-03 were).
 export const DEFAULT_PROGRAMS = Object.freeze(Object.fromEntries(COMMAND_SETS.flatMap(set => [
-  ...[...LETTERS_BY_SET[set.id]].map(letter => LETTER_PROGRAMS[letter]),
-  ...(set.id === 'game' ? GAME_PROGRAMS.map(code => ({loop: false, code}))
+  ...(set.id === 'hypeUp' ? HYPE_UP_PROGRAMS.slice(0, 3).map(code => ({loop: true, code}))
+    : [...LETTERS_BY_SET[set.id]].map(letter => LETTER_PROGRAMS[letter])),
+  ...(set.id === 'game' ? [...GAME_PROGRAMS.map(code => ({loop: false, code})), ...GAME_REWARD_PROGRAMS().map(code => ({loop: true, code}))]
     : set.id === 'idle' ? IDLE_PROGRAMS.map(code => ({loop: false, code}))
     : NEW_PROGRAMS[set.id].map(code => ({loop: true, code})))
 ].map((program, i) => [commandId(set.id, i + 1), Object.freeze({...program})]))));
 export const COMMAND_IDS = Object.freeze(Object.keys(DEFAULT_PROGRAMS));
+// Defaults replaced since, per command: code saved equal to one of them (whatever its comments) takes the default of now.
+export const REPLACED_PROGRAMS = Object.freeze({...REPLACED_GAME_PROGRAMS,
+  ...Object.fromEntries(HYPE_UP_PROGRAMS.map((_, i) => commandId('hypeUp', i + 1)).map((id, i) => [id, Object.freeze([OLD_HYPE_UP()[i], STRAIGHT_HYPE_UP[id]].filter(Boolean))])
+    .filter(([, codes]) => codes.length))});
 // {set, number} of a command name, or null.
 export function commandParts(id) {
   const m = /^([A-Za-z]+)_(\d\d)$/.exec(id ?? ''), set = m && COMMAND_SETS.find(s => s.prefix === m[1]);
@@ -450,6 +494,23 @@ function scaleMotionCode(code, speed) {
 // a looping program restarts after its last op; a finished one-shot program keeps the servo state.
 // body: the body-swing servo. A body mode swings it to plus / minus with each pose, a program with 揺らし at the beat of
 // BODY_DRIVE; anything else returns it to initial.
+// The legs a looping program brings into place as it starts (axle_ver2 version 13, startProgramPose; the simulator
+// too): each leg it does not set before its first 待つ goes to the angle it has at the end of a loop (its last 角度,
+// or the stance if it never sets it), in START_POSE_MS. So the pose the command before left (legs drawn in, arched up)
+// does not carry over, and the first loop starts as the next ones do. Once-only programs (the game's sitting steps,
+// the idle ones) go on from where the legs are; modes have their own poses. Returns [{servo, deg}] (servo 0-3).
+export const START_POSE_MS = 250;
+export function startPose(program) {
+  if (!program || program.mode || !program.loop || program.errors?.length) return [];
+  const early = new Set(), end = [...STANCE];
+  let waited = false;
+  for (const op of program.ops) {
+    if (op.type === 'wait') waited = true;
+    if (op.type !== 'angle') continue;
+    for (const s of op.servo < 0 ? [0, 1, 2, 3] : [op.servo]) { if (!waited) early.add(s); end[s] = op.deg; }
+  }
+  return [0, 1, 2, 3].filter(s => !early.has(s)).map(s => ({servo: s, deg: end[s]}));
+}
 export class MotionPlayer {
   constructor() {
     this.angles = Array(SERVO_COUNT).fill(90); this.wheels = Array(SERVO_COUNT).fill(0); this.ramps = [];
@@ -465,6 +526,8 @@ export class MotionPlayer {
     this.update(now);
     const mode = program.mode ? MODES[program.mode] : null, k = 100 / (program.tempo ?? 100);
     const swing = mode ? (mode.body ? {interval: mode.pose.interval * k, move: mode.pose.move * k} : null) : program.body ? BODY_DRIVE : null;
+    for (const {servo, deg} of startPose(program))  // as the sketch (version 13): no pose carried over
+      if (Math.abs(this.angles[servo] - deg) >= .5) this.ramps[servo] = {from: this.angles[servo], to: deg, start: now, ms: START_POSE_MS};
     if (mode) program = parseMotionCode(scaleMotionCode(mode.preview, 1 / k), {loop: true});
     if (swing) {
       // Swinging already (the same mode with the body added, or another program with 揺らし): it keeps its rhythm, as in the sketch.

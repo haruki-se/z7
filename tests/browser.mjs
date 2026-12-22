@@ -258,7 +258,7 @@ try {
   await page.click('#modeSwitch [data-mode="chord"]');
   assert.equal(await page.isVisible('#chord'), true);
   assert.equal(await page.isVisible('#judge'), false);
-  assert.match(await page.textContent('#linkStatus'), /コード入力モード中/);
+  assert.match(await page.textContent('#linkStatus'), /コード演奏モード中/);
   const chordFrom = await page.evaluate(() => window.__ble.sent.length);
   await page.click('#chordDemo');
   await page.waitForFunction(() => document.querySelector('#chordName').textContent === 'C');
@@ -268,7 +268,7 @@ try {
   assert(await page.evaluate(() => document.querySelector('#chordRows .chord-row[data-i="0"]').classList.contains('active')));
   await page.waitForFunction(() => document.querySelector('#chordName').textContent === 'G', null, {timeout: 5000});
   await page.waitForFunction(n => window.__ble.sent.slice(n).some(l => l.startsWith('RUN Q')), chordFrom);
-  assert.match(await page.textContent('#linkStatus'), /コード入力モード中/);
+  assert.match(await page.textContent('#linkStatus'), /コード演奏モード中/);
   await page.click('#modeSwitch [data-mode="play"]');
   assert.equal(await page.isVisible('#judge'), true);
   assert.equal(await page.isVisible('#chord'), false);
@@ -372,13 +372,13 @@ try {
   await page.waitForFunction(() => document.querySelector('#chordName').textContent === 'C');
   await page.waitForFunction(() => /^[A-Z]$/.test(document.querySelector('#randomLetter').textContent));
   const first = await page.textContent('#randomLetter');
-  assert.match(await page.textContent('#randomLabel'), /06 コードの判定 X の代わり/);
+  assert.match(await page.textContent('#randomLabel'), /コードの判定 X の代わり/);
   assert.notEqual(await page.textContent('#randomName'), '止まっています');
   await page.waitForFunction(([n, id]) => window.__ble.sent.slice(n).some(l => l.split(' ')[1] === id), [randomFrom, first]);
   await page.waitForFunction(() => document.querySelector('#chordName').textContent === 'G', null, {timeout: 5000});
   await page.waitForFunction(id => /^[A-Z]$/.test(document.querySelector('#randomLetter').textContent) && document.querySelector('#randomLetter').textContent !== id, first);
   const second = await page.textContent('#randomLetter');
-  assert.match(await page.textContent('#randomLabel'), /06 コードの判定 Q の代わり/);
+  assert.match(await page.textContent('#randomLabel'), /コードの判定 Q の代わり/);
   await page.waitForFunction(([n, id]) => window.__ble.sent.slice(n).some(l => l.split(' ')[1] === id), [randomFrom, second]);
   await page.click('#randomToggle');
   await page.waitForFunction(() => window.__ble.sent.at(-1) === 'STOP' || document.querySelector('#randomLetter').textContent === '?');

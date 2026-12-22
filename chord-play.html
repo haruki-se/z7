@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" class="compact">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -17,7 +17,7 @@
   <h2 class="cp-h" id="cpGameTitle">コード進行で遊ぶ</h2>
   <!-- the game's own parts (chord-game-ui.js) are moved into these places by chord-play.js -->
   <div class="cp-controls" id="cpControls" aria-labelledby="cpGameTitle">
-    <label class="check switch cp-mode"><input id="chordOn" type="checkbox" disabled> コード入力モード（オフ＝通常演奏モード）</label>
+    <label class="check switch cp-mode"><input id="chordOn" type="checkbox" disabled> コード演奏モード（オフ＝通常演奏モード）</label>
   </div>
   <div class="cp-stages" id="cpStages">
     <div class="chord-stage" id="chordStage" data-active="false" aria-label="いま弾いているコード">
@@ -31,7 +31,7 @@
   <div class="cp-lane" id="cpLane"></div>
   <p class="cp-wait" id="cpWait"><strong>元のタブを待っています</strong><span>音の入力とラジコンとの通信は元のタブが受け持ちます。元のタブを開いたまま、01 で G3 入力を開始してください（ギターなしなら「お手本の音を鳴らす」で試せます）。</span></p>
   <div class="cp-notes" id="cpNotes">
-    <p class="small">コード入力モードの間は、元のタブの 03 の奏法の判定の代わりに、弾いたコードのコマンドをラジコンへ送ります（コードとコマンドの一覧は元のタブの 06 で変えます）。ゲームを「ラジコンも動かす」で始めると、遊んでいる間だけ自動でオンになり、一覧の代わりに正解・不正解などのゲームの動きを送ります。</p>
+    <p class="small">コード演奏モードの間は、元のタブの奏法の判定の代わりに、弾いたコードのコマンドをラジコンへ送ります（コードとコマンドの一覧は元のタブの「コード演奏モード」で変えます）。ゲームを「ラジコンも動かす」で始めると、遊んでいる間だけ自動でオンになり、一覧の代わりに正解・不正解などのゲームの動きを送ります。</p>
   </div>
   <div class="cp-more" id="cpMore"></div>
   <div id="cgRoot" hidden></div>

@@ -404,7 +404,7 @@ function sendToJudgeMap(f) {
 }
 
 function reasonText(d) {
-  if (d?.state === SILENCE.id && d.unmatched) return '判定する奏法のどれにも当てはまらないため停止中（03 の「判定する奏法」でオンにした奏法だけを判定します）';
+  if (d?.state === SILENCE.id && d.unmatched) return '判定する奏法のどれにも当てはまらないため停止中（「判定する奏法」でオンにした奏法だけを判定します）';
   if (!d || d.state === SILENCE.id) return '音を鳴らすと判定を始めます。';
   const m = d.metrics, pct = v => `${Math.round(v * 100)}%`;
   const text = {
@@ -575,8 +575,10 @@ $('takeAudio').onseeked = $('takeAudio').onpause = renderTake;
 $('takeAudio').onplay = () => { monitoring = false; updateMonitor(); };
 $('takeTimeline').onclick = event => {
   if (!take) return;
-  const rect = $('takeTimeline').getBoundingClientRect(), right = rect.width - TIMELINE_RIGHT_PAD;
-  const ratio = clamp((event.clientX - rect.left - TIMELINE_LEFT) / (right - TIMELINE_LEFT), 0, 1);
+  // The click in the canvas's own drawing units (clientWidth), which differ from the screen's under the page zoom (.compact).
+  const rect = $('takeTimeline').getBoundingClientRect(), w = $('takeTimeline').clientWidth || rect.width;
+  const at = (event.clientX - rect.left) * w / rect.width;
+  const ratio = clamp((at - TIMELINE_LEFT) / (w - TIMELINE_RIGHT_PAD - TIMELINE_LEFT), 0, 1);
   $('takeAudio').currentTime = ratio * take.result.duration;
   $('takeAudio').play().catch(() => {});
 };
@@ -614,15 +616,36 @@ const modeButtons = [...document.querySelectorAll('button[data-mode]')];
 const nav = $('modeSwitch'), glide = nav.querySelector('.glide'), navButtons = [...nav.querySelectorAll('button')];
 let navHover = null, glideAt = null, glideTimer = 0;
 const MODE_NOTE = {
-  play: '通常演奏モード：03 で奏法を判定し、「この判定を Arduino へ送る」がオンならその動きを送ります。',
-  chord: 'コード入力モード：06 でコードを判定し、接続中のラジコンへコードごとの動きを送ります（03 の判定は送りません）。'
+  play: '通常演奏モード：奏法を判定し、「この判定を Arduino へ送る」がオンならその動きを送ります。',
+  chord: 'コード演奏モード：コードを判定し、接続中のラジコンへコードごとの動きを送ります（奏法の判定は送りません）。'
 };
+// On a switch the page eases into the mode's colour (style.css --theme), the mode's card slides in from the side
+// its button is on, and a note under the bar says which mode is on now.
+const MODE_NAME = {play: '通常演奏モード', chord: 'コード演奏モード'};
+const MODE_THEME = {play: '#e9f3ec', chord: '#e6eefb'};
+let shownMode = null, toastTimer = 0, enterTimer = 0;
 function showMode(mode) {
+  const switched = shownMode && shownMode !== mode;
+  shownMode = mode;
   document.body.dataset.mode = mode;
   for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   $('panelPlay').hidden = mode !== 'play';
   $('panelChord').hidden = mode !== 'chord';
   $('modeNote').textContent = MODE_NOTE[mode];
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', MODE_THEME[mode]);
+  if (switched) {
+    const panel = $(mode === 'chord' ? 'panelChord' : 'panelPlay');
+    panel.style.setProperty('--from', mode === 'chord' ? 1 : -1);
+    for (const p of document.querySelectorAll('.mode-panel')) p.classList.remove('entering');
+    void panel.offsetWidth; panel.classList.add('entering');
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => panel.classList.remove('entering'), 600); // not animationend: the cards' own animations bubble up
+    const toast = $('modeToast');
+    toast.textContent = `${MODE_NAME[mode]}に切り替えました`;
+    void toast.offsetWidth; toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+  }
   placeGlide();
   // Charts drawn while hidden have no size: draw them again now they show.
   renderTake();
@@ -661,6 +684,27 @@ window.addEventListener('resize', placeGlide);
 document.fonts?.ready.then(placeGlide);
 showMode('play');
 requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.add('ready')));
+
+// ⚙ in the bar: to the settings (演奏とコマンドの動作, the card with the gear), opened if folded, lit up briefly.
+$('settingsButton').addEventListener('click', () => {
+  const card = $('robot');
+  if (card.classList.contains('folded')) card.querySelector('.fold').click();
+  const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  card.scrollIntoView({behavior: smooth ? 'smooth' : 'auto', block: 'start'});
+  card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
+  setTimeout(() => card.classList.remove('flash'), 1500);
+});
+
+// The other cards (.module.fit) are as tall as 01, measured open even while 01 is folded.
+const inputCard = $('input');
+function fitCards() {
+  const wasFolded = inputCard.classList.contains('folded');
+  if (wasFolded) inputCard.classList.remove('folded');
+  document.documentElement.style.setProperty('--card-h', `${inputCard.offsetHeight}px`);
+  if (wasFolded) inputCard.classList.add('folded');
+}
+new ResizeObserver(fitCards).observe(inputCard);
+window.addEventListener('resize', fitCards);
 
 // Cards with a fold button can be collapsed to their heading; the choice is kept between visits.
 const FOLD_KEY = 'z7-folded';

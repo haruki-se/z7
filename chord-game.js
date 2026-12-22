@@ -179,13 +179,16 @@ export const DEFAULT_REWARDS = Object.freeze({
   correct: 'Groove_06',   // うなずき
   miss: 'Game_01',        // 首をかしげる (motion.js GAME_PROGRAMS)
   combo1: 'GrooveUp_07',  // 足踏みダンス
-  combo2: 'HypeUp_05',    // 跳ねる
-  combo3: 'HypeUp_06',    // ロデオ
-  clear: 'HypeUp_01'});   // 4本同時に上下＋揺らし
-// Saved choices: a kind holds a command of `ids` or '' (none: STOP); anything else takes the default. The first
-// default for a wrong chord (Chill_04 香箱座り, 2026-12-21) moves to the current one.
+  combo2: 'Game_08',      // 跳ねる (HypeUp_05 until 2026-12-22)
+  combo3: 'Game_09',      // ロデオ (HypeUp_06 until then)
+  clear: 'Game_10'});     // 4本同時に上下＋揺らし (HypeUp_01 until then)
+// Defaults replaced since: the first one for a wrong chord (Chill_04 香箱座り, 2026-12-21), and the HypeUp ones, which
+// travel since 2026-12-22 (the same motions are Game_08-10 now).
+const OLD_REWARDS = Object.freeze({miss: 'Chill_04', combo2: 'HypeUp_05', combo3: 'HypeUp_06', clear: 'HypeUp_01'});
+// Saved choices: a kind holds a command of `ids` or '' (none: STOP); anything else takes the default, and so does a
+// default replaced since (OLD_REWARDS).
 export function normalizeRewards(saved, ids) {
-  const kept = id => saved?.[id] === '' || (ids.includes(saved?.[id]) && !(id === 'miss' && saved[id] === 'Chill_04'));
+  const kept = id => saved?.[id] === '' || (ids.includes(saved?.[id]) && saved[id] !== OLD_REWARDS[id]);
   return Object.fromEntries(REWARD_KINDS.map(({id}) => [id, kept(id) ? saved[id] : DEFAULT_REWARDS[id]]));
 }
 // Misses in a row build up (the tilt itself is over in a moment): from the 2nd one in a row, each sits the robot a
