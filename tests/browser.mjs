@@ -171,7 +171,11 @@ try {
   assert.equal(await page.inputValue('#fullKnob'), '-15', 'the number input moves the つまみ');
 
   // Record a short take and analyze it offline.
+  // 録音 and 演奏を通して確認 are two tabs of one card (04).
+  await page.click('#tabRec');
   await page.click('#record'); await page.waitForTimeout(1500); await page.click('#recordStop');
+  await page.click('#tabTake');
+  assert.equal(await page.isVisible('#record'), false);
   await page.waitForFunction(() => !document.querySelector('#analyzeRecording').disabled);
   await page.click('#analyzeRecording');
   await page.waitForFunction(() => document.querySelector('#takeBadge').textContent === '解析済み');
@@ -248,11 +252,13 @@ try {
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('guitar-motion-lab/gesture-config/v3')).assignments.calm), 'Q');
   assert.equal(await page.inputValue('#assign-calm'), 'Q');
   await page.selectOption('#styleRows details[data-style="calm"] select[data-body="false"]', 'I');
-  // 06 chord mode: while the 06 demo strums the list (C, G, ...) with the guitar link on, the chord's command goes
-  // to the robot instead of the 03 judgement.
+  // コード入力モード (06): while the 06 demo strums the list (C, G, ...) with the guitar link on, the chord's command
+  // goes to the robot instead of the 03 judgement. The mode switch shows 06 and hides 03.
   await page.check('#guitarLink');
-  await page.check('#chordOn');
-  assert.match(await page.textContent('#linkStatus'), /コードモード中/);
+  await page.click('#modeSwitch [data-mode="chord"]');
+  assert.equal(await page.isVisible('#chord'), true);
+  assert.equal(await page.isVisible('#judge'), false);
+  assert.match(await page.textContent('#linkStatus'), /コード入力モード中/);
   const chordFrom = await page.evaluate(() => window.__ble.sent.length);
   await page.click('#chordDemo');
   await page.waitForFunction(() => document.querySelector('#chordName').textContent === 'C');
@@ -262,11 +268,14 @@ try {
   assert(await page.evaluate(() => document.querySelector('#chordRows .chord-row[data-i="0"]').classList.contains('active')));
   await page.waitForFunction(() => document.querySelector('#chordName').textContent === 'G', null, {timeout: 5000});
   await page.waitForFunction(n => window.__ble.sent.slice(n).some(l => l.startsWith('RUN Q')), chordFrom);
-  assert.match(await page.textContent('#linkStatus'), /コードモード中/);
-  await page.uncheck('#chordOn');
+  assert.match(await page.textContent('#linkStatus'), /コード入力モード中/);
+  await page.click('#modeSwitch [data-mode="play"]');
+  assert.equal(await page.isVisible('#judge'), true);
+  assert.equal(await page.isVisible('#chord'), false);
   await page.click('#stop');
   await page.uncheck('#guitarLink');
   assert.doesNotMatch(await page.textContent('#linkStatus'), /モード中/);
+  await page.click('#modeSwitch [data-mode="chord"]');
   // Editing the list: saved at once; a chord already in the list is refused; the reset restores the defaults.
   const chordSaved = () => page.evaluate(() => JSON.parse(localStorage.getItem('guitar-motion-lab/chord/v2')));
   await page.selectOption('#chordRows .chord-row[data-i="0"] select[data-act="command"]', 'P');
@@ -316,7 +325,7 @@ try {
   await page.click('#cgStart');
   await page.waitForSelector('#cgLane .cg-chord.now');
   // The robot moves while playing: chord mode is on and the list's commands are sent (G -> Q とことこ行ったり来たり).
-  assert(await page.isChecked('#chordOn'));
+  assert.equal(await page.evaluate(() => document.body.dataset.mode), 'chord');
   await page.waitForFunction(n => window.__ble.sent.slice(n).some(l => l.startsWith('RUN Q')), gameFrom, {timeout: 15000});
   assert(await page.isDisabled('#cgStart'));
   await page.waitForSelector('#cgStage[data-state="done"]', {timeout: 30000});
@@ -324,8 +333,7 @@ try {
   assert.match(await page.textContent('#cgNow'), /クリア/);
   assert.equal(Object.keys(await page.evaluate(() => JSON.parse(localStorage.getItem('guitar-motion-lab/chord/game-best')))).length, 1);
   assert(await page.isEnabled('#cgStart'));
-  await page.waitForFunction(() => !document.getElementById('chordOn').checked); // the game turned it on, so it turns it off
-  assert.equal(await page.evaluate(() => window.__ble.sent.at(-1)), 'STOP');
+  assert.equal(await page.evaluate(() => document.body.dataset.mode), 'chord'); // it was on before the game: it stays
   await page.selectOption('#cgMode', 'tempo');
   assert(await page.isDisabled('#cgBpm')); // the demo sets the tempo
   assert(await page.isVisible('#cgMetro'));
@@ -354,10 +362,11 @@ try {
 
   // 01 random motion: the commands judged from the playing are swapped for random motions of 05 (here 06's chords
   // from its demo); only the motion running now is shown; it changes when the judgement changes; off stops the robot.
+  await page.click('#modeSwitch [data-mode="play"]');
   await page.uncheck('#guitarLink');
   await page.click('#randomToggle');
   assert(await page.isChecked('#guitarLink'), 'random motion turns the 03 link on');
-  await page.check('#chordOn');
+  await page.click('#modeSwitch [data-mode="chord"]');
   const randomFrom = await page.evaluate(() => window.__ble.sent.length);
   await page.click('#chordDemo');
   await page.waitForFunction(() => document.querySelector('#chordName').textContent === 'C');
@@ -376,7 +385,7 @@ try {
   assert.equal(await page.textContent('#randomLetter'), '?');
   assert.equal(await page.textContent('#randomName'), '止まっています');
   await page.click('#stop');
-  await page.uncheck('#chordOn');
+  await page.click('#modeSwitch [data-mode="play"]');
   await page.uncheck('#guitarLink');
 
   // 05 motion groups: 激しい・落ち着いた（1・2）・カッティング each send a motion picked at random from their pool;

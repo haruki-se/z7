@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {FeatureExtractor} from '../analysis.js';
 import {CHORD_TYPES, ChordClassifier, DEFAULT_CHORD_CONFIG, PROGRESSIONS, progressionChords} from '../chord.js';
 import {makeChordDemo} from '../chord-demo.js';
-import {BEAT_POINTS, ChordGame, RATINGS, StrumDetector} from '../chord-game.js';
+import {BEAT_POINTS, ChordGame, DEFAULT_REWARDS, RATINGS, StrumDetector, STAND_UP, SIT_STEPS, gameMotion, normalizeRewards, replacesReward, rewardFor} from '../chord-game.js';
 
 const RATE = 48000;
 // Plays samples through the analysis and the chord judging into the game, as 06 does; extra seconds of silence after.
@@ -122,4 +122,43 @@ test('tempo mode: the wrong chord on the beat scores nothing, and the view count
   game.step(12.02, null, true); // a strum 5 ms after the first beat (12.0 + STRUM_LAG)
   assert.deepEqual(game.view(12.7), {now: 0, next: 1, beat: 1, countdown: null, beats: ['perfect', 'miss', null, null]});
   assert.equal(game.strum.rating, 'perfect');
+});
+
+// ゲームの動き: what each step of the game earns.
+test('game motions: correct and incorrect chords, a combo every 4 chords (bigger from 8 and 12), a clear', () => {
+  const chords = Array.from({length: 15}, (_, i) => ({root: i % 12, type: i < 12 ? 'maj' : 'min'}));
+  const game = new ChordGame(chords, {mode: 'wait'}), got = [];
+  let t = 0;
+  const play = chord => {
+    t += .5;
+    const before = {combo: game.combo, mistakes: game.mistakes};
+    got.push(rewardFor(before, game, game.step(t, {...chord, since: t}))?.kind ?? null);
+  };
+  for (let i = 0; i < 6; i++) play(chords[i]);
+  play({root: 11, type: '7'});   // a wrong chord: the combo ends
+  for (let i = 6; i < 15; i++) play(chords[i]);
+  const c = 'correct';
+  assert.deepEqual(got, [c, c, c, 'combo1', c, c, 'miss', c, c, c, 'combo1', c, c, c, 'combo2', 'clear']);
+  // Nothing played: nothing earned.
+  const idle = new ChordGame(chords, {mode: 'wait'});
+  assert.equal(rewardFor({combo: 0, mistakes: 0}, idle, idle.step(1, null)), null);
+  // A correct chord does not cut a combo or clear motion short; anything else replaces what plays.
+  assert(!replacesReward('combo1', 'correct') && !replacesReward('clear', 'correct'));
+  assert(replacesReward('miss', 'correct') && replacesReward('correct', 'correct') && replacesReward('combo2', 'miss') && replacesReward(null, 'correct'));
+});
+test('game motions: saved choices are kept only for known commands ("" = none)', () => {
+  const ids = ['HypeUp_01', 'Chill_04'];
+  assert.deepEqual(normalizeRewards({clear: 'Chill_04', miss: '', combo1: 'Nope_01'}, ids), {...DEFAULT_REWARDS, clear: 'Chill_04', miss: ''});
+  assert.deepEqual(normalizeRewards(null, ids), {...DEFAULT_REWARDS});
+  assert.equal(normalizeRewards({miss: 'Chill_04'}, ['Chill_04']).miss, DEFAULT_REWARDS.miss, 'the first default for a miss moves on');
+});
+test('misses in a row: a tilt, then a step lower each time (up to the 5th step), standing up on the next right chord', () => {
+  const choices = {...DEFAULT_REWARDS};
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 9].map(n => gameMotion('miss', n, choices)),
+    ['Game_01', 'Game_02', 'Game_03', 'Game_04', 'Game_05', 'Game_06', 'Game_06', 'Game_06']);
+  assert.deepEqual(SIT_STEPS, ['Game_02', 'Game_03', 'Game_04', 'Game_05', 'Game_06']);
+  assert.equal(gameMotion('correct', 0, choices), 'Groove_06');
+  assert.equal(gameMotion('correct', 3, choices), STAND_UP);
+  assert.equal(gameMotion('combo1', 0, choices), 'GrooveUp_07');
+  assert.equal(gameMotion('miss', 1, {...choices, miss: ''}), '', 'none chosen for the first miss');
 });

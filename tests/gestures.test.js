@@ -46,19 +46,25 @@ test('demo: quiet / intense / cutting / calm are each recognized in their own se
   // so does the cutting (8 scratches per second, line 4: G); the slow quiet and calm sections (1 and 2 per second,
   // line 3) keep their normal command.
   const commands = (from, to, command) => { const part = rows.filter(r => r.time >= from && r.time < to); return part.filter(r => r.command === command).length / part.length; };
-  assert(commands(6, 8, 'D') > .95, 'intense + built up -> D (J for the first second while the tempo is held)');
-  assert(commands(.5, 4, 'B') > .95, 'quiet stays B (the body swing alone)');
-  assert(commands(9, 12, 'X') > .95, 'fast cutting after intense stays built up: X');
-  assert(commands(13.8, 16, 'I') > .95, 'calm stage 2 sends I');
+  assert(commands(6, 8, 'HypeUp_01') > .95, 'intense + built up -> HypeUp_01 (Hype_03 for the first second while the tempo is held)');
+  assert(commands(.5, 4, 'Chill_01') > .95, 'quiet stays Chill_01 (the body swing alone)');
+  assert(commands(9, 12, 'GrooveUp_02') > .95, 'fast cutting after intense stays built up: GrooveUp_02');
+  assert(commands(13.8, 16, 'Chill_03') > .95, 'calm stage 2 sends Chill_03');
   const {assignments, bodyAssignments} = CONFIG, letters = [...Object.values(assignments), ...Object.values(bodyAssignments)];
-  // Quiet keeps B when built up (its motion is already the body swing alone); every other style has two commands.
-  assert.deepEqual([...new Set(letters)].sort(), [...'ABDIJMX']);
+  // Quiet keeps Chill_01 when built up (its motion is already the body swing alone); every other style has two commands,
+  // from the sets made for it (Hype / HypeUp for intense ...).
+  assert.deepEqual([...new Set(letters)].sort(), ['ChillUp_01', 'Chill_01', 'Chill_03', 'GrooveUp_02', 'Groove_02', 'HypeUp_01', 'Hype_03']);
+  for (const [style, prefix] of Object.entries({intense: 'Hype', quiet: 'Chill', calm: 'Chill', cutting: 'Groove'})) {
+    assert(assignments[style].startsWith(`${prefix}_`), style);
+    if (style !== 'quiet') assert(bodyAssignments[style].startsWith(`${prefix}Up_`), style);
+  }
   assert.equal(assignments.quiet, bodyAssignments.quiet);
 });
 // Replays analysis values exported by 04 (time, level, attack flag, pitch, clarity, flatness, distortion flag).
 // levelOnsets: ignore the recorded attack flags and distortion flags and find the attacks again from the levels, as
 // FeatureExtractor does with distortion detection off (the default; flux attacks need the spectrum, not exported).
-const replayTake = (file, config, {levelOnsets = false} = {}) => {
+// speed: replay faster (times divided by it), as if the same take were played at a higher tempo.
+const replayTake = (file, config, {levelOnsets = false, speed = 1} = {}) => {
   const classifier = new PlayingClassifier(config), num = v => v === '' ? null : Number(v);
   let onsetCount = 0, previousDb = -120, lastOnset = -Infinity;
   const recentDb = [-120, -120, -120, -120];
@@ -66,11 +72,11 @@ const replayTake = (file, config, {levelOnsets = false} = {}) => {
     const [time, db, onset, f0, clarity, flatness, distorted] = line.split(',');
     if (!levelOnsets) onsetCount += Number(onset);
     else {
-      const t = num(time), level = num(db);
+      const t = num(time) / speed, level = num(db);
       if (level > config.gateDb && level - Math.min(...recentDb) >= 6 && level - previousDb >= 3 && t - lastOnset > MIN_ONSET_INTERVAL) { onsetCount++; lastOnset = t; }
       recentDb.shift(); recentDb.push(level); previousDb = level;
     }
-    return classifier.step({time: num(time), db: num(db), onsetCount, f0: num(f0), pitchClarity: num(clarity), flatness: num(flatness), distorted: !levelOnsets && distorted === '1'});
+    return classifier.step({time: num(time) / speed, db: num(db), onsetCount, f0: num(f0), pitchClarity: num(clarity), flatness: num(flatness), distorted: !levelOnsets && distorted === '1'});
   });
 };
 // Real clean G3 take of chord cutting (1.2-17.6 s), exported with distortion detection on: its attack flags include
@@ -97,6 +103,17 @@ test('G3 take: chord cutting on a steady rhythm is cutting most of the time, wit
   const steady = part.filter(r => r.time >= 4 && r.metrics.rhythm !== null);
   assert(steady.every(r => r.metrics.pulsePeriod > .2 && r.metrics.pulsePeriod < .28), 'pulse found at the ~0.24 s grid');
   assert(median(steady.map(r => r.metrics.rhythm)) > .6, 'played on the beat');
+});
+// 盛り上がり of cutting on the real chord cutting take (level attacks, the defaults): at its own speed (a ~0.24 s grid,
+// 2.7-3.3 strokes per second found) it stays ふつう; replayed 1.8x faster (a 0.13 s grid, ~4.7 found) it builds up.
+// With the line of 7 used until 2026-12-21 it never did: the found rate jumps by 0.67 and never stayed above 7.
+test('G3 take: chord cutting builds up when played faster, at the default cutting line', () => {
+  const cutting = (config, speed) => replayTake('g3-cutting.csv', config, {levelOnsets: true, speed}).filter(r => r.state === 'cutting');
+  const own = cutting(DEFAULT_GESTURE_CONFIG, 1);
+  assert(own.length > 400 && own.every(r => !r.body), 'own speed: ふつう');
+  const fast = cutting(DEFAULT_GESTURE_CONFIG, 1.8), built = fast.filter(r => r.body).length / fast.length;
+  assert(fast.length > 400 && built > .7, `1.8x: built up ${built.toFixed(2)}`);
+  assert(cutting({...DEFAULT_GESTURE_CONFIG, cuttingBodyRate: 7}, 1.8).every(r => !r.body), 'the old line of 7: never');
 });
 test('rhythm: attacks on one pulse (with skipped steps and frame-time jitter) score high, attacks at random times low', () => {
   let seed = 11; const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
@@ -161,34 +178,34 @@ test('body swing: within each style, slow is ふつう and fast is 盛り上が�
     };
   };
   let play = run(), r;
-  r = play(-19, 3, 1.5); assert.equal(r.state, 'intense'); assert.equal(r.command, 'J', 'loud and slow: 激しい ふつう');
-  r = play(-19, .8, 5); assert.equal(r.state, 'intense'); assert.equal(r.command, 'J', 'loud and fast, not yet held');
-  r = play(-19, 2, 5); assert.equal(r.command, 'D', 'loud and fast: 激しい 盛り上がり'); assert.equal(r.body, true); assert.equal(r.metrics.bodyRate, 4);
-  r = play(-19, 3, 3.4); assert.equal(r.command, 'D', 'one attack below the line: keeps the swing (hysteresis)');
+  r = play(-19, 3, 1.5); assert.equal(r.state, 'intense'); assert.equal(r.command, 'Hype_03', 'loud and slow: 激しい ふつう');
+  r = play(-19, .8, 5); assert.equal(r.state, 'intense'); assert.equal(r.command, 'Hype_03', 'loud and fast, not yet held');
+  r = play(-19, 2, 5); assert.equal(r.command, 'HypeUp_01', 'loud and fast: 激しい 盛り上がり'); assert.equal(r.body, true); assert.equal(r.metrics.bodyRate, 4);
+  r = play(-19, 3, 3.4); assert.equal(r.command, 'HypeUp_01', 'one attack below the line: keeps the swing (hysteresis)');
   assert(r.metrics.onsetRate < 4 && r.metrics.onsetRate >= 4 - .7, `rate ${r.metrics.onsetRate}`);
   r = play(-19, .3, 1);
-  assert.equal(r.command, 'D', `a short dip does not stop the swing (hold ${BODY_HOLD} s)`);
-  assert.equal(play(-19, 3, 1).command, 'J', 'slow again: 激しい ふつう');
+  assert.equal(r.command, 'HypeUp_01', `a short dip does not stop the swing (hold ${BODY_HOLD} s)`);
+  assert.equal(play(-19, 3, 1).command, 'Hype_03', 'slow again: 激しい ふつう');
   assert.equal(play(-120, 1, 1).command, 'STOP');
 
   play = run();
-  r = play(-33, 3, 1.5); assert.equal(r.state, 'calm'); assert.equal(r.command, 'I', 'soft and slow: 落ち着いた ふつう');
-  r = play(-33, 3, 3.5); assert.equal(r.state, 'calm', 'fast but soft stays calm'); assert.equal(r.command, 'A', 'soft and fast: 落ち着いた 盛り上がり');
+  r = play(-33, 3, 1.5); assert.equal(r.state, 'calm'); assert.equal(r.command, 'Chill_03', 'soft and slow: 落ち着いた ふつう');
+  r = play(-33, 3, 3.5); assert.equal(r.state, 'calm', 'fast but soft stays calm'); assert.equal(r.command, 'ChillUp_01', 'soft and fast: 落ち着いた 盛り上がり');
   assert.equal(r.metrics.bodyRate, 3);
-  r = play(-40, 3, 3.5); assert.equal(r.state, 'quiet'); assert.equal(r.body, true, 'stage 1 uses the calm line too'); assert.equal(r.command, 'B');
+  r = play(-40, 3, 3.5); assert.equal(r.state, 'quiet'); assert.equal(r.body, true, 'stage 1 uses the calm line too'); assert.equal(r.command, 'Chill_01');
 
   // Each style has its own line: the same 3.5 per second builds up calm (line 3) but not intense (line 4).
   play = run();
-  assert.equal(play(-19, 3, 3.5).command, 'J', '3.5 per second is below the intense line');
+  assert.equal(play(-19, 3, 3.5).command, 'Hype_03', '3.5 per second is below the intense line');
   play = run({...CONFIG, intenseBodyRate: 3});
-  assert.equal(play(-19, 3, 3.5).command, 'D', 'a lower intense line builds it up');
+  assert.equal(play(-19, 3, 3.5).command, 'HypeUp_01', 'a lower intense line builds it up');
   play = run({...CONFIG, calmBodyRate: 5});
-  assert.equal(play(-33, 3, 3.5).command, 'I', 'a higher calm line keeps it ふつう');
+  assert.equal(play(-33, 3, 3.5).command, 'Chill_03', 'a higher calm line keeps it ふつう');
 
-  const custom = new PlayingClassifier({...CONFIG, bodyAssignments: {...CONFIG.bodyAssignments, intense: 'J'}});
+  const custom = new PlayingClassifier({...CONFIG, bodyAssignments: {...CONFIG.bodyAssignments, intense: 'Hype_03'}});
   for (let s = 0, n = 0; s < 4; s += .02) r = custom.step({time: s, db: -19, onsetCount: n = Math.floor(s * 5), f0: null, pitchClarity: 0, flatness: null});
-  assert.equal(r.body, true); assert.equal(r.command, 'J', 'body variant can be mapped back to the normal command');
-  assert(!validateGestureConfig({...CONFIG, bodyAssignments: {intense: 'E'}}));
+  assert.equal(r.body, true); assert.equal(r.command, 'Hype_03', 'body variant can be mapped back to the normal command');
+  assert(!validateGestureConfig({...CONFIG, bodyAssignments: {intense: 'Chill_02'}}));
   for (const key of BODY_RATE_KEYS) {
     assert(!validateGestureConfig({...CONFIG, [key]: 9}), key);
     assert(!validateGestureConfig({...CONFIG, [key]: undefined}), key);
@@ -210,11 +227,11 @@ test('body swing: strummed ringing chords give the tempo, quarters stay ふつ�
   let r = await commands(120, 2, .12);
   assert(r.attacks < 1, `level attacks miss the strums (${r.attacks})`);
   assert(r.tempo >= 3.9, `tempo ${r.tempo}`);
-  assert(r.share('D') > .95, 'loud 8ths at 120: 激しい 盛り上がり');
-  assert((await commands(90, 1, .12)).share('J') > .95, 'loud quarters at 90: 激しい ふつう');
-  assert((await commands(120, 2, .02)).share('A') > .95, 'soft 8ths at 120: 落ち着いた 盛り上がり');
+  assert(r.share('HypeUp_01') > .95, 'loud 8ths at 120: 激しい 盛り上がり');
+  assert((await commands(90, 1, .12)).share('Hype_03') > .95, 'loud quarters at 90: 激しい ふつう');
+  assert((await commands(120, 2, .02)).share('ChillUp_01') > .95, 'soft 8ths at 120: 落ち着いた 盛り上がり');
   r = await commands(90, 1, .02);
-  assert(r.share('I') + r.share('B') > .95, 'soft quarters at 90: 落ち着いた ふつう');
+  assert(r.share('Chill_03') + r.share('Chill_01') > .95, 'soft quarters at 90: 落ち着いた ふつう');
 });
 // Distorted legato: a slightly inharmonic power chord rings into the next pick; tanh clipping keeps the level flat
 // (as on the G3) and the amplified string noise lifts spectral flatness into the distortion range.
@@ -248,17 +265,17 @@ test('distortion is detected; with it on, picking speed (not the flat, loud leve
   assert(demo.rows.filter(r => r.time < 8).every(r => !r.distorted), 'clean demo notes are not distortion');
 });
 test('silence becomes STOP after the hold time; assignments are configurable', () => {
-  const config = {...CONFIG, assignments: {...CONFIG.assignments, quiet: 'E'}};
+  const config = {...CONFIG, assignments: {...CONFIG.assignments, quiet: 'Chill_02'}};
   const classifier = new PlayingClassifier(config);
   const frame = (time, db) => ({time, db, onsetCount: 0, f0: null, pitchClarity: 0, flatness: null});
   assert.equal(classifier.step(frame(0, -120)).command, 'STOP');
   let r; for (let t = .02; t < 1; t += .02) r = classifier.step(frame(t, -40));
-  assert.equal(r.state, 'quiet'); assert.equal(r.command, 'E');
+  assert.equal(r.state, 'quiet'); assert.equal(r.command, 'Chill_02');
   for (let t = 1; t < 1.3; t += .02) r = classifier.step(frame(t, -120));
   assert.equal(r.state, 'quiet', 'short gap keeps the command');
   for (let t = 1.3; t < 1.6; t += .02) r = classifier.step(frame(t, -120));
   assert.equal(r.command, 'STOP');
-  assert(!validateGestureConfig({...CONFIG, assignments: {intense: 'A'}}));
+  assert(!validateGestureConfig({...CONFIG, assignments: {intense: 'ChillUp_01'}}));
 });
 test('quiet sound below startDb never starts a command; once started it holds down to gateDb', () => {
   const classifier = new PlayingClassifier(CONFIG);
@@ -292,10 +309,10 @@ test('calm playing: stage 1 (quiet) below quietThreshold, stage 2 above it, with
   const frame = (time, db) => ({time, db, onsetCount: 0, f0: null, pitchClarity: 0, flatness: null});
   let r, t = 0;
   const play = (db, seconds) => { for (const end = t + seconds; t < end; t += .02) r = classifier.step(frame(t, db)); return r; };
-  r = play(-40, 3); assert.equal(r.state, 'quiet'); assert.equal(r.command, 'B');
+  r = play(-40, 3); assert.equal(r.state, 'quiet'); assert.equal(r.command, 'Chill_01');
   assert(r.scores.intense < CONFIG.quietThreshold);
   r = play(-36.2, 3); assert.equal(r.state, 'quiet', `just over the threshold (${r.scores.intense.toFixed(2)}): stays in stage 1`);
-  r = play(-33, 3); assert.equal(r.state, 'calm'); assert.equal(r.command, 'I');
+  r = play(-33, 3); assert.equal(r.state, 'calm'); assert.equal(r.command, 'Chill_03');
   r = play(-36.2, 3); assert.equal(r.state, 'calm', 'and stage 2 holds down to the threshold');
   r = play(-39, 3); assert.equal(r.state, 'quiet');
   r = play(-28, 3); assert.equal(r.state, 'intense', 'louder than the intense line: 激しい, even without picks');

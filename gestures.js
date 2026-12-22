@@ -8,6 +8,7 @@
 // 盛り上がり, with a tempo line (attacks per second) per style (bodyRate). Calm playing comes in two stages: quiet
 // (stage 1, intense score below quietThreshold) and calm (stage 2, up to intenseThreshold); both use calmBodyRate.
 import {clamp} from './analysis.js';
+import {COMMAND_IDS} from './motion.js';
 
 export const GESTURES = Object.freeze([
   {id: 'intense', name: '激しい演奏', color: '#e5484d', hint: '強い音量と速い発音が続く'},
@@ -19,7 +20,7 @@ export const GESTURES = Object.freeze([
 export const DROPPED_GESTURES = Object.freeze(['bend', 'slide', 'sustain', 'vibrato']);
 export const DROPPED_SETTINGS = Object.freeze(['bendCents', 'slideCents', 'vibratoCents', 'sustainSeconds']);
 export const SILENCE = Object.freeze({id: 'silence', name: '無音（停止）', color: '#8d8b85', command: 'STOP'});
-export const COMMAND_LETTERS = Object.freeze([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);  // same as motion.js COMMAND_IDS
+export const COMMAND_LETTERS = COMMAND_IDS;  // the commands (motion.js); named so since it held the letters A-Z
 
 export const DEFAULT_GESTURE_CONFIG = Object.freeze({
   // Strength (強さ, see LOUDNESS_TAU) runs from 0 at gateDb to 1 at fullDb (強く弾いた音). 03's 「思い切り弾いて
@@ -56,14 +57,18 @@ export const DEFAULT_GESTURE_CONFIG = Object.freeze({
   // Body swing (D-G, 盛り上がり): the tempo, as strums per second over the last 1.5 s (tempoRate), at or above the
   // style's line for BODY_START; it ends below the line - BODY_RELEASE (hysteresis). One per style; quiet (stage 1)
   // uses calm's. 8th notes at 120 BPM = 4 per second. The 1.5 s window counts whole attacks, so the rate moves in
-  // steps of 0.67 per second. Cutting is played faster than the other styles overall: up to 8ths at 200 BPM (6.7 per
-  // second) it stays ふつう (the line was 4 per second at first, 2026-12-18).
-  intenseBodyRate: 4, calmBodyRate: 3, cuttingBodyRate: 7,
-  // Default letters (motion.js DEFAULT_PROGRAMS, the set of 2026-12-18): intense J 爪とぎ / built up D 4本同時に上下＋
-  // 揺らし, quiet B ボディ揺らしだけ (also when fast: its motion is already the smallest), calm I ふみふみ / A 伸び,
-  // cutting M お尻ふりふり / X じゃれる. (05's motion groups, on by default, pick from pools instead.)
-  assignments: Object.freeze({intense: 'J', quiet: 'B', calm: 'I', cutting: 'M'}),
-  bodyAssignments: Object.freeze({intense: 'D', quiet: 'B', calm: 'A', cutting: 'X'}),
+  // steps of 0.67 per second. Cutting: muted strokes are not all found (real G3 chord cutting on a ~0.24 s grid,
+  // level attacks: 2.7-3.3 per second, about 70% of the strokes), and the found rate jumps by 0.67 around its mean, so
+  // it must sit well above the line to stay there for BODY_START. The line was 7 from 2026-12-18 to 21: never reached
+  // (the take replayed 1.8x faster, a 0.13 s grid: 4.7 per second found, 0% built up at a line of 7, 5 or 4.5).
+  // At 4 the take stays ふつう at its own speed and builds up 1.6x (55%) and 1.8x faster (84%).
+  intenseBodyRate: 4, calmBodyRate: 3, cuttingBodyRate: 4,
+  // Default commands (motion.js DEFAULT_PROGRAMS): intense Hype_03 爪とぎ / built up HypeUp_01 4本同時に上下＋揺らし,
+  // quiet Chill_01 ボディ揺らしだけ (also when fast: its motion is already the smallest), calm Chill_03 ふみふみ /
+  // ChillUp_01 伸び, cutting Groove_02 お尻ふりふり / GrooveUp_02 じゃれる (until 2026-12-21 the letters J D B I A M X).
+  // (05's motion groups, on by default, pick from pools instead.)
+  assignments: Object.freeze({intense: 'Hype_03', quiet: 'Chill_01', calm: 'Chill_03', cutting: 'Groove_02'}),
+  bodyAssignments: Object.freeze({intense: 'HypeUp_01', quiet: 'Chill_01', calm: 'ChillUp_01', cutting: 'GrooveUp_02'}),
   // Styles that are judged at all (03 「判定する奏法」). An off style is skipped, so the next style on that matches
   // wins; sound no style on matches is STOP (after switchHold). Quiet is stage 1 of calm: with quiet off, calm covers
   // its range too (like quietThreshold 0). Quiet is off by default since 2026-12-21.

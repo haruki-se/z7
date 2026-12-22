@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f2f2f7">
+<title>コードで遊ぶ · Z7B</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="jm cp" data-live="false">
+<header class="jm-bar">
+  <span class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand-name">Z7B</span></span>
+  <h1 class="jm-title">コードで遊ぶ</h1>
+  <span class="badge" id="cpStatus">停止中</span>
+</header>
+<main class="cp-main">
+  <h2 class="cp-h" id="cpGameTitle">コード進行で遊ぶ</h2>
+  <!-- the game's own parts (chord-game-ui.js) are moved into these places by chord-play.js -->
+  <div class="cp-controls" id="cpControls" aria-labelledby="cpGameTitle">
+    <label class="check switch cp-mode"><input id="chordOn" type="checkbox" disabled> コード入力モード（オフ＝通常演奏モード）</label>
+  </div>
+  <div class="cp-stages" id="cpStages">
+    <div class="chord-stage" id="chordStage" data-active="false" aria-label="いま弾いているコード">
+      <span class="game-label" aria-hidden="true">Chord</span>
+      <p class="chord-now" aria-live="polite"><strong id="chordName">—</strong><b id="chordCommand" data-long="false">STOP</b></p>
+      <p id="chordType" class="chord-type">無音</p>
+      <p id="chordSend" class="chord-why"></p>
+      <ol id="chordChroma" class="chord-chroma" aria-label="聞こえている音の強さ（C〜B。コードの音が光ります）"></ol>
+    </div>
+  </div>
+  <div class="cp-lane" id="cpLane"></div>
+  <p class="cp-wait" id="cpWait"><strong>元のタブを待っています</strong><span>音の入力とラジコンとの通信は元のタブが受け持ちます。元のタブを開いたまま、01 で G3 入力を開始してください（ギターなしなら「お手本の音を鳴らす」で試せます）。</span></p>
+  <div class="cp-notes" id="cpNotes">
+    <p class="small">コード入力モードの間は、元のタブの 03 の奏法の判定の代わりに、弾いたコードのコマンドをラジコンへ送ります（コードとコマンドの一覧は元のタブの 06 で変えます）。ゲームを「ラジコンも動かす」で始めると、遊んでいる間だけ自動でオンになり、一覧の代わりに正解・不正解などのゲームの動きを送ります。</p>
+  </div>
+  <div class="cp-more" id="cpMore"></div>
+  <div id="cgRoot" hidden></div>
+</main>
+<p class="jm-note small">このタブは元のタブ（Z7B のページ）から解析した音を受け取って、コードの判定とゲームをここで行います。ラジコンへの送信は元のタブから行うので、元のタブは閉じないでください（隠れていても動きます）。</p>
+<script type="module" src="chord-play.js"></script>
+</body>
+</html>

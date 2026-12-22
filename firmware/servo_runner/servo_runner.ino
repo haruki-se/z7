@@ -3,8 +3,9 @@
  * 4 angle servos (FS90MG, 脚/駆動軸) + 4 continuous-rotation servos (SG90HV, 車輪).
  *
  * Lines from the PC (one per line, '\n'):
- *   HELLO                                  -> "READY servo_runner 1"
- *   RUN <A-Z> <loop 0|1> <tokens...>       -> "OK RUN <letter> <ops>"  / "ERR <reason>"
+ *   HELLO                                  -> "READY servo_runner 2"  (2 = command names)
+ *   RUN <name> <loop 0|1> <tokens...>      -> "OK RUN <name> <ops>"  / "ERR <reason>"
+ *       <name>: the command, letters, digits and _ (up to 15, e.g. Hype_01)
  *       A<n|*>:<deg>[:<ms>]  angle servo -> deg (0-180), linear ramp over ms, does not wait
  *       W<n|*>:<speed>       wheel servo speed -100..100 (+ = forward after WHEEL_INVERT)
  *       D<ms>                wait
@@ -67,7 +68,7 @@ const uint8_t MAX_OPS = 24;
 Op ops[MAX_OPS];
 uint8_t opCount = 0, pc = 0;
 bool running = false, looping = false;
-char letter = '-';
+char name[16] = "-";  // the command running ("-" when none)
 uint32_t waitUntil = 0, lastLineAt = 0, totalWait = 0;
 
 float angleNow[4] = {90, 90, 90, 90};
@@ -88,7 +89,7 @@ void writeWheel(uint8_t i, int speed) {
   writeUs(true, i, WHEEL_STOP_US[i] + (long)WHEEL_RANGE_US * signedSpeed / 100);
 }
 void stopWheels() { for (uint8_t i = 0; i < 4; i++) writeWheel(i, 0); }
-void stopProgram() { running = false; opCount = 0; letter = '-'; stopWheels(); }
+void stopProgram() { running = false; opCount = 0; strcpy(name, "-"); stopWheels(); }
 
 bool parseInt(const char *s, long lo, long hi, long &out, const char **end) {
   char *e; out = strtol(s, &e, 10);
@@ -118,7 +119,9 @@ bool parseToken(const char *t, Op &op) {
 void handleRun(char *rest) {
   char *save = nullptr;
   char *cmd = strtok_r(rest, " ", &save), *loopText = strtok_r(nullptr, " ", &save);
-  if (!cmd || strlen(cmd) != 1 || cmd[0] < 'A' || cmd[0] > 'Z' || !loopText || (strcmp(loopText, "0") && strcmp(loopText, "1"))) {
+  bool named = cmd && cmd[0] && strlen(cmd) < sizeof(name);
+  for (const char *c = cmd; named && *c; c++) named = isalnum((unsigned char)*c) || *c == '_';
+  if (!named || !loopText || (strcmp(loopText, "0") && strcmp(loopText, "1"))) {
     Serial.println(F("ERR RUN format")); return;
   }
   Op parsed[MAX_OPS]; uint8_t count = 0; uint32_t waitSum = 0;
@@ -129,16 +132,16 @@ void handleRun(char *rest) {
     count++;
   }
   memcpy(ops, parsed, sizeof(Op) * count);
-  opCount = count; pc = 0; letter = cmd[0];
+  opCount = count; pc = 0; strcpy(name, cmd);
   looping = loopText[0] == '1' && waitSum >= 50;  // never spin a loop with no waiting
   totalWait = waitSum; running = true; waitUntil = millis();
-  Serial.print(F("OK RUN ")); Serial.print(letter); Serial.print(' '); Serial.println(count);
+  Serial.print(F("OK RUN ")); Serial.print(name); Serial.print(' '); Serial.println(count);
 }
 
 void handleLine(char *line) {
   lastLineAt = millis();
   if (!strcmp(line, "HB")) return;
-  if (!strcmp(line, "HELLO")) { Serial.println(F("READY servo_runner 1")); return; }
+  if (!strcmp(line, "HELLO")) { Serial.println(F("READY servo_runner 2")); return; }
   if (!strcmp(line, "STOP")) { stopProgram(); Serial.println(F("OK STOP")); return; }
   if (!strncmp(line, "RUN ", 4)) { handleRun(line + 4); return; }
   Serial.println(F("ERR unknown"));
@@ -188,12 +191,12 @@ void setup() {
 #endif
   for (uint8_t i = 0; i < 4; i++) writeAngle(i, 90);
   stopWheels();
-  Serial.println(F("READY servo_runner 1"));
+  Serial.println(F("READY servo_runner 2"));
 }
 
 void loop() {
-  static char line[240];
-  static uint8_t length = 0;
+  static char line[320];  // MAX_LINE 300 of the browser (motion.js)
+  static uint16_t length = 0;
   static bool overflow = false;
   while (Serial.available()) {
     char c = Serial.read();

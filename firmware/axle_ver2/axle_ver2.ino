@@ -36,12 +36,13 @@
 //    ブラウザの「05 コマンドの動作」で「モード b」のように書くと、
 //    そのコマンドでこのスケッチの b / w / s / z / k / j / v / h の動きが始まります（z7_link.h）。
 //    「モード ab」のように a を付けると、ボディの揺らしも加えます（キー操作の ab と同じ）。
-//    初期値：激しい演奏→A→b、チョーキング→B→w、落ち着いた演奏→C→s、カッティング→D→z
-//            さらに音量が大きく盛り上がっているときは E→ab、F→aw、G→as、H→az
-//    割り当てはブラウザで変更できます（このスケッチの書き直しは不要）。
+//    「モード ab 150」のように速さ（25〜300%）を付けると、その割合で速く（遅く）動きます（版 11 から）。
+//    コマンドは名前です（版 11 から。それまでは A〜Z の1文字）。激しい演奏の動きは Hype_01〜、落ち着いた演奏は
+//    Chill_01〜、カッティングは Groove_01〜、盛り上がったとき用はそれぞれ HypeUp_01〜・ChillUp_01〜・GrooveUp_01〜。
+//    割り当てと動きはブラウザで変更できます（このスケッチの書き直しは不要）。
 //    「角度 1 60 300」「車輪 全部 50」「待つ 200」のような動作コードも実行できます（版 7 から）。
 //    ブラウザの「手動操作」で、W A S D キーで前後左右に走らせることもできます（版 8 から。DRIVE）。
-//    ブラウザは接続したときに動作コードを DEF で送って覚えさせ、演奏中は「RUN Q」の短い1行だけを送ります。
+//    ブラウザは接続したときに動作コードを DEF で送って覚えさせ、演奏中は「RUN GrooveUp_01」の短い1行だけを送ります。
 //
 //  ボード：Seeed XIAO ESP32-C3（Arduino IDE のボード「XIAO_ESP32C3」、arduino-esp32 4.x）
 //    ★ Tools → Partition Scheme は「Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)」
@@ -167,6 +168,11 @@ bool sTireSync = true;
 
 // 停止キーで初期姿勢へ戻るときの移動時間（ミリ秒）
 unsigned long resetTime = 400;
+
+// ブラウザの「モード ab 150」などの速さ（1.0 ＝ 上の設定どおり、1.5 ＝ 1.5倍速く、0.5 ＝ 半分の速さ）。
+//   モードの移動・止まる時間を 1/modeTempo 倍、傾く・挙げる・ボディの速さを modeTempo 倍にする。キー操作では 1.0
+float modeTempo = 1.0;
+unsigned long tempoMs(unsigned long ms) { return (unsigned long)(ms / modeTempo); }
 
 // ========================================
 // aキー：ボディ揺らしサーボ（8番）を、プラス側の端とマイナス側の端の間で往復させる
@@ -300,6 +306,7 @@ bool tiresIdle = false;           // true：タイヤへのパルスを止めて
 Z7Program program;                 // 実行中の動作コード
 uint8_t programPc = 0;             // 次に実行する命令
 bool programRunning = false;       // false：最後まで実行し終えた（1回だけの動作コード。脚とタイヤはそのまま）
+bool programBodyMoved = false;     // 動作コードの B（ボディの角度）でボディを動かした（終えるとき初期角度へ戻す）
 unsigned long programWaitUntil = 0;
 float legFrom[N], legTo[N];        // 脚ごとの移動（動作コードでは脚ごとに別々の時間で動く）
 unsigned long legStart[N], legMs[N];
@@ -372,11 +379,12 @@ void startBodyMove(float target, unsigned long duration) {
 
 // bodySpeed（°/秒）で target まで動くのにかかる時間
 unsigned long bodySpeedTime(float target) {
-  return (unsigned long)(fabs(target - bodyAngle) / max(bodySpeed, 1.0f) * 1000.0);
+  return (unsigned long)(fabs(target - bodyAngle) / max(bodySpeed * modeTempo, 1.0f) * 1000.0);
 }
 
 // a キー：単独の往復の開始／停止
 void toggleBody() {
+  modeTempo = 1.0;  // キー操作は設定どおりの速さ
   if (bodySync || bodyDrive) {
     Serial.println(F("a : body is synced (press the same a-key again to stop)"));
     return;
@@ -658,12 +666,12 @@ unsigned long timeAtSpeed(const float tgt[N], float speed) {
 
 // sLeanSpeed（°/秒）で動くのに必要な時間を求める
 unsigned long leanTime(const float tgt[N]) {
-  return timeAtSpeed(tgt, sLeanSpeed);
+  return timeAtSpeed(tgt, sLeanSpeed * modeTempo);
 }
 
 // h キー：raiseSpeed で tgt へ動かす。挙げる脚（raiseLeg）と支える脚（balanceLeg）のタイヤだけを脚の振りに合わせて回す
 void raiseMove(const float tgt[N]) {
-  startAxleMove(tgt, timeAtSpeed(tgt, raiseSpeed), true, 0, 1.0);
+  startAxleMove(tgt, timeAtSpeed(tgt, raiseSpeed * modeTempo), true, 0, 1.0);
   syncLegs = (1 << raiseLeg) | (1 << balanceLeg);
 }
 
@@ -680,7 +688,7 @@ void poseH(bool up, float tgt[N]) {
 // k・j・v キーの1歩を始める
 void stepWalk(const StepWalk &walk, float tgt[N]) {
   poseW(firstPose, walk.swing, tgt);
-  startAxleMove(tgt, walk.moveTime, true, walk.stepMm, walk.tireSpeedScale);
+  startAxleMove(tgt, tempoMs(walk.moveTime), true, walk.stepMm, walk.tireSpeedScale);
 }
 
 // 現在のモードの姿勢へ移動を開始する
@@ -688,8 +696,8 @@ void applyPose() {
   float tgt[N];
 
   switch (mode) {
-    case 'w': poseW(firstPose, walkAngle, tgt); startAxleMove(tgt, moveTimeW, true, 0, 1.0); break;
-    case 'b': poseB(firstPose, tgt); startAxleMove(tgt, moveTimeB, true, 0, 1.0); break;
+    case 'w': poseW(firstPose, walkAngle, tgt); startAxleMove(tgt, tempoMs(moveTimeW), true, 0, 1.0); break;
+    case 'b': poseB(firstPose, tgt); startAxleMove(tgt, tempoMs(moveTimeB), true, 0, 1.0); break;
     case 's': poseS(firstPose, tgt); startAxleMove(tgt, leanTime(tgt), sTireSync, 0, 1.0); break;
     case 'z': poseS(firstPose, tgt); startAxleMove(tgt, leanTime(tgt), false, 0, 1.0); break;  // 車軸だけ
     case 'k': stepWalk(walkK, tgt); break;  // w の歩き方＋前進
@@ -745,6 +753,13 @@ void stepProgram(unsigned long now) {
       if ((long)(now - programWaitUntil) > 1000) programWaitUntil = now;  // 大きく遅れたら追いかけない
       continue;
     }
+    if (op.type == 'B') {  // ボディの角度（揺らしの範囲に収める。S 付きの揺らし中は揺らしを優先）
+      if (!bodyDrive) {
+        startBodyMove(constrain((float)op.value, bodyMinusEnd(), bodyPlusEnd()), op.ms);
+        programBodyMoved = true;
+      }
+      continue;
+    }
     for (int page = 0; page < N; page++) {
       if (op.servo >= 0 && op.servo != page) continue;
       int leg = PAGE_TO_LEG[page];
@@ -781,9 +796,14 @@ void updateProgram(unsigned long now) {
 }
 
 // 動作コードの実行を終える（ほかの動作へ切り替えるとき・停止するとき）。脚は今の角度のまま
+//   B でボディを動かしていたら、ボディは初期角度へ戻す（ほかの揺らしが動かしているときはそちらに任せる）
 void endProgram() {
   programRunning = false;
   for (int i = 0; i < N; i++) { legRamp[i] = false; programWheel[i] = 0; syncDps[i] = 0; }
+  if (programBodyMoved) {
+    programBodyMoved = false;
+    if (!bodyOn && !bodySync && !bodyDrive) startBodyMove(bodyInitial, bodySpeedTime(bodyInitial));
+  }
 }
 
 // ========================================
@@ -945,6 +965,7 @@ void handleKey(char key) {
 
 // w・b・s・z・k・j・v・h（withBody：true なら aw・ab・as・az・ak・aj・av・ah）の開始／停止
 void handleMode(char key, bool withBody) {
+  modeTempo = 1.0;  // キー操作は設定どおりの速さ
   // 実行中と同じキーなら、停止して初期姿勢に戻る（タイヤも同期させる）
   if (mode == key) {
     stopMode();
@@ -968,9 +989,10 @@ void stopBodyOnly() {
 
 // 「モード a」を受けたとき：脚は初期姿勢へ戻して止め、ボディだけを a キーと同じように往復させる
 //   すでにボディだけで揺らしていれば、そのまま続ける
-void z7StartBodyOnly() {
+void z7StartBodyOnly(int tempo) {
   if (mode != 'n') stopMode();  // 脚は初期姿勢へ（車軸に合わせた揺らしも止まる）
   stopBodyDrive();
+  modeTempo = tempo / 100.0;  // 揺らし中なら、次の往復から新しい速さ
   if (bodyOn) return;
   bodyOn = true;
   startBodyMove(bodyPlusEnd(), bodySpeedTime(bodyPlusEnd()));  // まず + 側へ
@@ -979,9 +1001,10 @@ void z7StartBodyOnly() {
 
 // 「モード b」「モード ab」などを受けたとき（withBody：a 付きならボディも揺らす）
 //   同じモードが実行中なら止めない。揺らしの有無だけ違うときは、車軸の動きを続けたまま切り替える
-void z7StartMode(char key, bool withBody) {
+void z7StartMode(char key, bool withBody, int tempo) {
   stopBodyOnly();  // 「モード a」の揺らしは止める（a 付きなら、このあと車軸に合わせて揺らし直す）
   stopBodyDrive();  // 「揺らし」付きの動作コードの揺らしも止める
+  modeTempo = tempo / 100.0;  // 同じモードの実行中なら、次の姿勢から新しい速さ
   if (mode == key) {
     if (withBody != bodySync) {
       useBody(withBody);  // 揺らしは次の姿勢から車軸に合わせて始まる
@@ -1113,20 +1136,20 @@ void setup() {
   Serial.println(F("Up   (or f) : FORWARD / STOP"));
   Serial.println(F("Down (or r) : BACKWARD / STOP"));
   z7OtaBegin();  // Wi-Fi への接続を始める（待たない）
-  z7Begin();  // ブラウザへ「READY axle_ver2 10」を知らせる
+  z7Begin();  // ブラウザへ「READY axle_ver2 12」を知らせる
 }
 
 // 実行中の動作の、姿勢を切り替える間隔（ミリ秒）。停止中・動作コード中は 0
 unsigned long poseInterval() {
   switch (mode) {
-    case 'w': return intervalW;
-    case 'b': return intervalB;
-    case 's': return moveDuration + holdTimeS;  // 傾き終わってから holdTimeS 止まる
-    case 'z': return moveDuration + holdTimeS;
-    case 'k': return moveDuration + walkK.holdTime;  // 1歩ごとに少し止まる
-    case 'j': return moveDuration + walkJ.holdTime;
-    case 'v': return moveDuration + walkV.holdTime;
-    case 'h': return moveDuration + holdTimeH;  // 挙げきって・下ろしきってから止まる
+    case 'w': return tempoMs(intervalW);
+    case 'b': return tempoMs(intervalB);
+    case 's': return moveDuration + tempoMs(holdTimeS);  // 傾き終わってから holdTimeS 止まる
+    case 'z': return moveDuration + tempoMs(holdTimeS);
+    case 'k': return moveDuration + tempoMs(walkK.holdTime);  // 1歩ごとに少し止まる
+    case 'j': return moveDuration + tempoMs(walkJ.holdTime);
+    case 'v': return moveDuration + tempoMs(walkV.holdTime);
+    case 'h': return moveDuration + tempoMs(holdTimeH);  // 挙げきって・下ろしきってから止まる
     default:  return 0;
   }
 }

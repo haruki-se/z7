@@ -19,7 +19,7 @@
 // The chord shown changes only after the new one has been heard for `hold` seconds in a row (a strum's first
 // frames still hold the previous chord in the long chroma window), and to no chord after `releaseHold`.
 // 03's silence (its gate and hold) ends the chord at once.
-import {COMMAND_IDS, keptCommand} from './motion.js';
+import {COMMAND_IDS, keptCommand, renamedCommand} from './motion.js';
 
 export const ROOT_NAMES = Object.freeze(['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 'B']);
 // color: the chord's colour on screen (major / minor as 07's bright / sad).
@@ -82,18 +82,19 @@ export const DEFAULT_CHORD_CONFIG = Object.freeze({
   // were on and the list was C X, G Q, D U, A C, E D, Am A, Em Y, Dm W, FM7 P, Asus4 M, Dsus4 N, Bdim R.
   types: Object.freeze(['maj', 'min', '7', 'm7', '5']),
   chords: Object.freeze([
-    {root: 0, type: 'maj', command: 'A'},  // C   伸び（前傾・後傾＋揺らし）
-    {root: 7, type: 'maj', command: 'C'},  // G   前へ出て伸び
-    {root: 2, type: 'maj', command: 'U'},  // D   そわそわ
-    {root: 9, type: 'maj', command: 'C'},  // A   前へ出て伸び
-    {root: 5, type: 'maj', command: 'STOP'}, // F
-    {root: 9, type: 'min', command: 'A'},  // Am  伸び
-    {root: 4, type: 'min', command: 'Y'},  // Em  ごろん
-    {root: 2, type: 'min', command: 'W'},  // Dm  毛を逆立てて後ずさり
-    {root: 4, type: '7', command: 'STOP'},  // E7
-    {root: 9, type: 'm7', command: 'STOP'}, // Am7
-    {root: 7, type: 'm7', command: 'D'},   // Gm7 4本同時に上下＋揺らし
-    {root: 0, type: '7', command: 'STOP'}   // C7
+  // (2026-12-21: the same motions under their names; they were A C U C A Y W D.)
+    {root: 0, type: 'maj', command: 'ChillUp_01'}, // C   伸び（前傾・後傾＋揺らし）
+    {root: 7, type: 'maj', command: 'Hype_01'},    // G   前へ出て伸び
+    {root: 2, type: 'maj', command: 'Groove_03'},  // D   そわそわ
+    {root: 9, type: 'maj', command: 'Hype_01'},    // A   前へ出て伸び
+    {root: 5, type: 'maj', command: 'STOP'},       // F
+    {root: 9, type: 'min', command: 'ChillUp_01'}, // Am  伸び
+    {root: 4, type: 'min', command: 'Chill_08'},   // Em  ごろん
+    {root: 2, type: 'min', command: 'Hype_06'},    // Dm  毛を逆立てて後ずさり
+    {root: 4, type: '7', command: 'STOP'},         // E7
+    {root: 9, type: 'm7', command: 'STOP'},        // Am7
+    {root: 7, type: 'm7', command: 'HypeUp_01'},   // Gm7 4本同時に上下＋揺らし
+    {root: 0, type: '7', command: 'STOP'}          // C7
   ].map(Object.freeze)),
   other: 'STOP',     // a chord not in the list
   none: 'STOP',      // sound but no chord (single notes, or nothing clear)
@@ -123,6 +124,14 @@ export function renewChordCommands(saved) {
   const fallback = k => DEFAULT_CHORD_CONFIG.chords.find(d => sameChord(d, k))?.command ?? 'STOP';
   return {...saved, chords: saved.chords.map(k => ({...k, command: keptCommand(k.command) ?? fallback(k)})),
     other: keptCommand(saved.other) ?? DEFAULT_CHORD_CONFIG.other, none: keptCommand(saved.none) ?? DEFAULT_CHORD_CONFIG.none};
+}
+
+// A setup saved with letters A-Z (until 2026-12-21): each becomes its name now, the same motion (motion.js
+// renamedCommand). Names stay; anything else is STOP.
+export function renameChordCommands(saved) {
+  if (!saved || !Array.isArray(saved.chords)) return saved;
+  const name = c => c === 'STOP' || COMMAND_IDS.includes(c) ? c : renamedCommand(c) ?? 'STOP';
+  return {...saved, chords: saved.chords.map(k => ({...k, command: name(k.command)})), other: name(saved.other), none: name(saved.none)};
 }
 
 const command = v => v === 'STOP' || COMMAND_IDS.includes(v);

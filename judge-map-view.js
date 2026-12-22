@@ -28,6 +28,7 @@ function render() {
   const box = $('jmCurrent');
   box.dataset.state = state; box.style.setProperty('--state', STYLE[state].color);
   $('jmLetter').textContent = d?.command ?? SILENCE.command;
+  $('jmLetter').dataset.long = String($('jmLetter').textContent.length > 4);
   $('jmName').textContent = STYLE[state].name + (d?.body ? '＋ボディ揺らし' : '');
   $('jmReason').textContent = live ? last.reason : '入力またはデモ演奏を待っています。';
   renderMeter(live ? d : null, live ? {...last.settings, ...patch} : null, STYLE[state].color);
