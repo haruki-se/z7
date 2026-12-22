@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DEFAULT_GESTURE_CONFIG, makeGestureDemo} from '../gestures.js';
-import {DEFAULT_PROGRAMS, isEmptyProgram, loopMs, parseMotionCode} from '../motion.js';
+import {COMMAND_IDS, COMMAND_SETS, DEFAULT_PROGRAMS, MODES, commandSet, isEmptyProgram, loopMs, parseMotionCode} from '../motion.js';
 import {DEFAULT_GROUP_POOLS, MOTION_GROUPS, LONG_LOOP_MS, MotionPicker, REPICK_LOOPS, groupOf, repickAfterMs, normalizeMotionGroups, poolFor} from '../motion-groups.js';
 import {analyzeTake} from '../take.js';
 
@@ -14,38 +14,51 @@ test('three groups: intense, calm (both stages), cutting; silence (and any unkno
   assert.equal(groupOf('calm').id, 'calm');
   for (const style of ['silence', 'bend', 'vibrato']) assert.equal(groupOf(style), null, style);
 });
-test('default pools hold set motions only, and no motion is in two groups', () => {
+// Since 2026-12-21 each pool is the commands made for it: 激しい Hype / HypeUp, 落ち着いた Chill / ChillUp,
+// カッティング Groove / GrooveUp.
+test('default pools: the commands made for each, every command in one pool, every 盛り上がり one swings the body', () => {
   const seen = new Set();
   for (const g of MOTION_GROUPS) {
     const {normal, body} = DEFAULT_GROUP_POOLS[g.id];
-    assert(normal.length >= 3 && body.length >= 1, g.id);
-    for (const id of [...normal, ...body]) {
+    assert(normal.length >= 7 && body.length >= 8, g.id);
+    for (const [kind, list] of [['normal', normal], ['body', body]]) for (const id of list) {
       const program = parseMotionCode(DEFAULT_PROGRAMS[id].code);
       assert(!program.errors.length && !isEmptyProgram(program), `${g.id}: ${id}`);
+      const set = commandSet(id);
+      assert(set.group === g.id && set.kind === kind, `${g.id} ${kind}: ${id}`);
+      if (kind === 'body') assert(program.body || MODES[program.mode]?.body, `${id} swings the body`);
       assert(!seen.has(id), `${id} is in two groups`); seen.add(id);
     }
   }
+  // the idle pool: every motion of set Idle by default; kept as saved (commands only, in order), also when empty
+  assert.deepEqual(normalizeMotionGroups(null).idle, ['Idle_01', 'Idle_02', 'Idle_03', 'Idle_04', 'Idle_05']);
+  assert.deepEqual(normalizeMotionGroups({idle: ['Idle_03', 'Chill_01', 'nope', 'Chill_01']}).idle, ['Chill_01', 'Idle_03']);
+  assert.deepEqual(normalizeMotionGroups({idle: []}).idle, []);
+  // every command made for playing (not the 06 game's reactions, set Game, or the idle ones, set Idle)
+  assert.equal(seen.size, COMMAND_IDS.filter(id => commandSet(id).group).length, 'every command is in a pool');
+  assert.deepEqual(DEFAULT_GROUP_POOLS.intense.body.slice(0, 2), ['HypeUp_01', 'HypeUp_02']);
+  assert.equal(COMMAND_SETS.filter(s => s.group).length, 2 * MOTION_GROUPS.length); // and the game's set
 });
-test('saved groups: unknown letters and repeats dropped, A-Z order, missing pools take defaults, empty pools stay empty', () => {
+test('saved groups: unknown commands and repeats dropped, in command order, missing pools take defaults, empty pools stay empty', () => {
   const fresh = normalizeMotionGroups(null);
   assert.equal(fresh.on, true);
   assert.deepEqual(fresh.pools.intense, {normal: [...DEFAULT_GROUP_POOLS.intense.normal], body: [...DEFAULT_GROUP_POOLS.intense.body]});
-  const saved = normalizeMotionGroups({on: false, pools: {intense: {normal: ['Z', 'A', 'A', 'STOP', 7], body: []}, calm: {normal: 'M'}}});
+  const saved = normalizeMotionGroups({on: false, pools: {intense: {normal: ['GrooveUp_08', 'Hype_01', 'Hype_01', 'STOP', 'A', 7], body: []}, calm: {normal: 'M'}}});
   assert.equal(saved.on, false);
-  assert.deepEqual(saved.pools.intense, {normal: ['A', 'Z'], body: []});
+  assert.deepEqual(saved.pools.intense, {normal: ['Hype_01', 'GrooveUp_08'], body: []});
   assert.deepEqual(saved.pools.calm.normal, [...DEFAULT_GROUP_POOLS.calm.normal], 'not a list: default');
   assert.deepEqual(saved.pools.cutting.body, [...DEFAULT_GROUP_POOLS.cutting.body]);
 });
 test('pool for a style: off or ungrouped -> none; built up uses the 盛り上がり pool, else falls back to ふつう', () => {
-  const groups = normalizeMotionGroups({pools: {intense: {normal: ['A', 'B'], body: ['D']}, calm: {normal: ['M'], body: []}, cutting: {normal: ['C'], body: ['G']}}});
+  const groups = normalizeMotionGroups({pools: {intense: {normal: ['Hype_01', 'Hype_02'], body: ['HypeUp_01']}, calm: {normal: ['Chill_04'], body: []}, cutting: {normal: ['Groove_01'], body: ['GrooveUp_01']}}});
   assert.equal(poolFor({...groups, on: false}, 'intense', false), null);
   assert.equal(poolFor(groups, 'bend', false), null);
-  assert.deepEqual(poolFor(groups, 'intense', false).pool, ['A', 'B']);
-  assert.deepEqual(poolFor(groups, 'intense', true).pool, ['D']);
+  assert.deepEqual(poolFor(groups, 'intense', false).pool, ['Hype_01', 'Hype_02']);
+  assert.deepEqual(poolFor(groups, 'intense', true).pool, ['HypeUp_01']);
   assert.equal(poolFor(groups, 'quiet', false).key, poolFor(groups, 'calm', false).key, 'calm stages 1 and 2 share the pool');
   assert.equal(poolFor(groups, 'calm', true).key, 'calm:normal', 'empty 盛り上がり pool: the ふつう one, under its key');
-  assert.deepEqual(poolFor(groups, 'intense', false, id => id !== 'A').pool, ['B'], 'motions that cannot run are skipped');
-  assert.equal(poolFor(groups, 'intense', true, id => id !== 'D').key, 'intense:normal');
+  assert.deepEqual(poolFor(groups, 'intense', false, id => id !== 'Hype_01').pool, ['Hype_02'], 'motions that cannot run are skipped');
+  assert.equal(poolFor(groups, 'intense', true, id => id !== 'HypeUp_01').key, 'intense:normal');
   assert.equal(poolFor(groups, 'cutting', false, () => false), null, 'nothing runnable: the style sends its own command');
 });
 test('picker: after 3 loops of its motion (1 of a long one), the same stretch picks another from its pool', () => {

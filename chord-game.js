@@ -159,3 +159,56 @@ export class ChordGame {
       beatsHit: this.mode === 'tempo' ? errs.length / (n * this.beats) : null};
   }
 }
+
+// ---------- ゲームの動き: the robot reacts to how the game goes ----------
+// While a game moves the robot, it sends only these (not 06's chord list): a chord played right (a Perfect or Good bar
+// in tempo mode) the correct motion, a wrong one (a Miss bar, or a wrong chord in wait mode) the incorrect motion, each
+// for a while and then STOP. A combo every REWARD_EVERY chords sends a reward motion instead (the bigger the combo,
+// the bigger the motion: 4, 8, 12 and up), clearing the progression a victory motion. The defaults stay in place (no
+// wheels), so cutting them short never leaves the robot somewhere else.
+export const REWARD_EVERY = 4;
+export const REWARD_KINDS = Object.freeze([
+  {id: 'correct', name: '正解', ms: 1500},
+  {id: 'miss', name: '不正解', ms: 2000},
+  {id: 'combo1', name: `${REWARD_EVERY}コンボ`, ms: 3000},
+  {id: 'combo2', name: `${REWARD_EVERY * 2}コンボ`, ms: 3000},
+  {id: 'combo3', name: `${REWARD_EVERY * 3}コンボ〜`, ms: 3000},
+  {id: 'clear', name: 'クリア', ms: 5000}
+]);
+export const DEFAULT_REWARDS = Object.freeze({
+  correct: 'Groove_06',   // うなずき
+  miss: 'Game_01',        // 首をかしげる (motion.js GAME_PROGRAMS)
+  combo1: 'GrooveUp_07',  // 足踏みダンス
+  combo2: 'HypeUp_05',    // 跳ねる
+  combo3: 'HypeUp_06',    // ロデオ
+  clear: 'HypeUp_01'});   // 4本同時に上下＋揺らし
+// Saved choices: a kind holds a command of `ids` or '' (none: STOP); anything else takes the default. The first
+// default for a wrong chord (Chill_04 香箱座り, 2026-12-21) moves to the current one.
+export function normalizeRewards(saved, ids) {
+  const kept = id => saved?.[id] === '' || (ids.includes(saved?.[id]) && !(id === 'miss' && saved[id] === 'Chill_04'));
+  return Object.fromEntries(REWARD_KINDS.map(({id}) => [id, kept(id) ? saved[id] : DEFAULT_REWARDS[id]]));
+}
+// Misses in a row build up (the tilt itself is over in a moment): from the 2nd one in a row, each sits the robot a
+// step lower (SIT_STEPS, the 5th step and on stays there), and it stays sitting until a chord is played right, which
+// stands it up (STAND_UP) instead of the correct motion.
+export const SIT_STEPS = Object.freeze(['Game_02', 'Game_03', 'Game_04', 'Game_05', 'Game_06']);
+export const STAND_UP = 'Game_07';
+// The command for a step's motion: kind from rewardFor, streak = misses in a row including this one, choices =
+// normalizeRewards. Returns the command ('' = none).
+export function gameMotion(kind, streak, choices) {
+  if (kind === 'miss' && streak >= 2) return SIT_STEPS[Math.min(streak - 2, SIT_STEPS.length - 1)];
+  if (kind === 'correct' && streak > 0) return STAND_UP;  // streak: the misses before this chord
+  return choices[kind];
+}
+// What one step of the game earned: before = {combo, mistakes} just before game.step, events = what it returned.
+// {kind} with kind a REWARD_KINDS id (combos also {combo}), or null.
+export function rewardFor(before, game, events) {
+  if (events.length && game.phase === 'done') return {kind: 'clear'};
+  if (events.some(e => e.rating === 'miss') || game.mistakes > before.mistakes) return {kind: 'miss'};
+  if (!events.length) return null;
+  if (game.combo !== before.combo && game.combo >= REWARD_EVERY && game.combo % REWARD_EVERY === 0)
+    return {kind: `combo${Math.min(game.combo / REWARD_EVERY, 3)}`, combo: game.combo};
+  return {kind: 'correct'};
+}
+// A new motion replaces the one playing, except that a correct chord does not cut a combo or clear motion short.
+export const replacesReward = (playing, kind) => !playing || kind !== 'correct' || playing === 'correct' || playing === 'miss';

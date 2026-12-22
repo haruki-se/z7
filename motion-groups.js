@@ -6,7 +6,7 @@
 // group or ふつう / 盛り上がり changes. Since 2026-12-18 these are the only
 // styles judged (gestures.js); with grouping off each sends its own command. Pure logic: robot-ui.js keeps the pools
 // and the picker, app.js asks for the motion.
-import {COMMAND_IDS} from './motion.js';
+import {COMMAND_IDS, COMMAND_SETS, setCommands} from './motion.js';
 
 // Both calm stages (落ち着いた演奏1 / 2) are one group: switching between them keeps the motion.
 export const MOTION_GROUPS = Object.freeze([
@@ -16,22 +16,17 @@ export const MOTION_GROUPS = Object.freeze([
 ]);
 export const groupOf = style => MOTION_GROUPS.find(g => g.styles.includes(style)) ?? null;
 
-// Default pools, by what the motions look like (motion.js DEFAULT_PROGRAMS, the set of 2026-12-18). Every motion is in
-// one pool. 盛り上がり: the livelier ones of the group.
-//   激しい: C 前へ出て伸び, F 飛びかかる, J 爪とぎ, O ネコパンチ, R びっくり, W 毛を逆立てて後ずさり /
-//     D 4本同時に上下＋揺らし, G しっぽを追ってくるくる, N やんのかステップ
-//   落ち着いた: B ボディ揺らしだけ, E 忍び足, I ふみふみ, K 香箱座り, P すり寄る, S くるっと回って伏せる,
-//     T 後ろ脚をぐーっと伸ばす, Y ごろん / A 伸び＋揺らし, L キョロキョロ, Z 見回り
-//   カッティング: H 顔を洗う, M お尻ふりふり, U そわそわ, V 獲物を目で追う / Q とことこ行ったり来たり, X じゃれる
-export const DEFAULT_GROUP_POOLS = Object.freeze({
-  intense: Object.freeze({normal: Object.freeze(['C', 'F', 'J', 'O', 'R', 'W']), body: Object.freeze(['D', 'G', 'N'])}),
-  calm: Object.freeze({normal: Object.freeze(['B', 'E', 'I', 'K', 'P', 'S', 'T', 'Y']), body: Object.freeze(['A', 'L', 'Z'])}),
-  cutting: Object.freeze({normal: Object.freeze(['H', 'M', 'U', 'V']), body: Object.freeze(['Q', 'X'])})
-});
-export const DEFAULT_MOTION_GROUPS = Object.freeze({on: true, pools: DEFAULT_GROUP_POOLS});
+// Default pools: the commands are named by the pool they are made for (motion.js COMMAND_SETS: Hype / HypeUp for
+// 激しい, Chill / ChillUp for 落ち着いた, Groove / GrooveUp for カッティング), so every command is in its own pool.
+export const DEFAULT_GROUP_POOLS = Object.freeze(Object.fromEntries(MOTION_GROUPS.map(g => [g.id, Object.freeze(Object.fromEntries(
+  ['normal', 'body'].map(kind => [kind, Object.freeze(setCommands(COMMAND_SETS.find(s => s.group === g.id && s.kind === kind).id))])))])));
+// The idle pool (入力待ち): motions played now and then while the input is silent (robot-ui.js idle); every motion of
+// set Idle by default. It works whether the three groups are on or not.
+export const DEFAULT_IDLE_POOL = Object.freeze(setCommands('idle'));
+export const DEFAULT_MOTION_GROUPS = Object.freeze({on: true, pools: DEFAULT_GROUP_POOLS, idle: DEFAULT_IDLE_POOL});
 
-// Saved groups (any shape) -> {on, pools} with every group and both pools: command letters only, each once, in
-// A-Z order. A missing pool takes its default; a pool saved empty stays empty.
+// Saved groups (any shape) -> {on, pools, idle} with every group and both pools: commands only, each once, in
+// command order (COMMAND_IDS). A missing pool takes its default; a pool saved empty stays empty.
 export function normalizeMotionGroups(saved) {
   const clean = list => COMMAND_IDS.filter(id => list.includes(id));
   const pools = {};
@@ -42,7 +37,8 @@ export function normalizeMotionGroups(saved) {
       pools[g.id][kind] = Array.isArray(list) ? clean(list) : [...DEFAULT_GROUP_POOLS[g.id][kind]];
     }
   }
-  return {on: typeof saved?.on === 'boolean' ? saved.on : DEFAULT_MOTION_GROUPS.on, pools};
+  const idle = Array.isArray(saved?.idle) ? clean(saved.idle) : [...DEFAULT_IDLE_POOL];
+  return {on: typeof saved?.on === 'boolean' ? saved.on : DEFAULT_MOTION_GROUPS.on, pools, idle};
 }
 
 // The pool a judged style draws from: {key, pool} (pool = the motions that can run now), or null for silence, when
@@ -61,7 +57,7 @@ export function poolFor(groups, style, body, canRun = () => true) {
 // whole stretch before, so long calm playing showed one motion only).
 export const REPICK_LOOPS = 3;
 // A motion whose loop takes this long or more (ms) is picked again after one loop (on request: T and L, about 4 s a
-// loop, went on for over 10 s).
+// loop, went on for over 10 s; letters of then).
 export const LONG_LOOP_MS = 3000;
 // How long (ms) a motion with loops of loopMs plays before the stretch picks again; 0 = no known loop, kept.
 export const repickAfterMs = loopMs => loopMs > 0 ? (loopMs >= LONG_LOOP_MS ? 1 : REPICK_LOOPS) * loopMs : 0;

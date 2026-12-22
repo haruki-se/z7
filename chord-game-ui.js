@@ -3,10 +3,25 @@
 // same audio analysis as 06 (its own ChordClassifier, judging only the chord types of the progression plus major and
 // minor, so a wrong chord is still recognized), the strums from StrumDetector.
 // Tempo mode shows a metronome (beat number, four beat dots, tempo slider) and can click the beats.
+// While the robot moves with the game, it gets ゲームの動き only: correct / incorrect chords, combos and the clear
+// (chord-game.js rewardFor), not 06's chord list.
+// The same screen runs in 06 (index.html) and in its own tab (chord-play.html, see CHORD_CHANNEL): gameMarkup is
+// put into the page by initChordGame.
 import {CHORD_TYPES, ChordClassifier, PROGRESSIONS, chordName, progressionChords} from './chord.js';
 import {chordDiagram} from './chord-shapes.js';
 import {CHORD_SECONDS} from './chord-demo.js';
-import {ChordGame, RATINGS, StrumDetector} from './chord-game.js';
+import {ChordGame, RATINGS, REWARD_EVERY, REWARD_KINDS, StrumDetector, gameMotion, normalizeRewards, replacesReward, rewardFor} from './chord-game.js';
+import {COMMAND_IDS, COMMAND_SETS, setCommands} from './motion.js';
+
+// 「コードで遊ぶ」 tab (chord-play.html) <-> the main page (chord-ui.js), which has the audio and the robot.
+// main -> tab: {type: 'state', config, chordMode, captions} (on hello and on every change),
+//              {type: 'frame', mode, f: {time, db, chroma, flux, onset}, silent, chord, command, reward} (every analysis frame),
+//              {type: 'stop'} (the audio stopped), {type: 'demo-started'} (after a demo asked for by the tab).
+// tab -> main: {type: 'hello'}, {type: 'chordMode', on}, {type: 'demo', chords, prog}, {type: 'demoStop'},
+//              {type: 'play', running, robot, finished}, {type: 'reward', kind, command, ms, hold} (command '' = STOP;
+//              hold: no STOP after it, the pose it ends in stays).
+export const CHORD_CHANNEL = 'z7-chord-play';
+const REWARD_KEY = 'guitar-motion-lab/chord/game-rewards';
 
 const $ = id => document.getElementById(id);
 const BEST_KEY = 'guitar-motion-lab/chord/game-best';
@@ -17,11 +32,59 @@ const BPM_MIN = 40, BPM_MAX = 200;
 const ms = seconds => `${seconds > 0 ? '+' : ''}${Math.round(seconds * 1000)}ms`;
 const BEAT_WORD = {perfect: 'ぴったり', good: 'おしい', miss: 'ずれ'};
 
+// The game's controls and screen (put into root by initChordGame). where: 'page' (06) or 'tab' (chord-play.html).
+const secs = n => `${n / 1000} 秒`;
+function gameMarkup(where) {
+  return `<p class="small">コード進行を選んで「スタート」。弾くコードが押さえる場所と一緒に光り、次のコードがうっすら光ります。弾けたコードには評価が付きます。「自分のペース」は弾けたら次へ進み、「テンポに合わせる」は1小節（4拍）ごとに次のコードへ進み、拍にどれだけ合わせてストロークできたかで点数が決まります（違うコードの小節は0点）。</p>
+  <div class="cg-controls">
+    <label>コード進行<select id="cgProg"></select></label>
+    <label>遊び方<select id="cgMode"><option value="wait">自分のペース（弾けたら次へ）</option><option value="tempo">テンポに合わせる（1コード4拍）</option></select></label>
+    <label class="check"><input id="cgDemo" type="checkbox"> お手本の音を鳴らす（ギターなしで試す）</label>
+    <label class="check"><input id="cgRobot" type="checkbox" checked> 遊んでいる間ラジコンも動かす（正解・不正解・${REWARD_EVERY}コンボごと・クリアで動く）</label>
+    <label class="check" id="cgClickWrap" hidden><input id="cgClick" type="checkbox" checked> クリック音</label>
+    <div class="cg-buttons"><button id="cgStart" type="button" class="primary">スタート</button><button id="cgStop" type="button" class="ghost" disabled>やめる</button></div>
+  </div>
+  <div class="cg-play">
+  <div class="cg-stage" id="cgStage" data-state="idle">
+    <div class="cg-now" id="cgNow" aria-live="polite"></div>
+    <div class="cg-score" id="cgScore"></div>
+    <p class="cg-reward" id="cgRewardShow" data-kind="" aria-live="polite"></p>
+  </div>
+  <div class="cg-metro" id="cgMetro" data-state="idle" hidden>
+    <p class="cg-metro-label" id="cgMetroLabel"></p>
+    <div class="cg-metro-num" id="cgBeatNum" aria-live="off">1</div>
+    <div class="cg-metro-dots" id="cgBeatDots" aria-hidden="true"></div>
+    <p class="cg-metro-hit" id="cgHit" aria-live="polite"></p>
+    <div class="cg-metro-tempo">
+      <button type="button" class="cg-round" id="cgBpmDown" aria-label="テンポを1下げる">−</button>
+      <input id="cgBpm" type="range" min="40" max="200" step="1" value="80" aria-label="テンポ（BPM）">
+      <button type="button" class="cg-round" id="cgBpmUp" aria-label="テンポを1上げる">＋</button>
+    </div>
+    <p class="cg-metro-bpm"><b id="cgBpmShow">80</b> BPM</p>
+    <p class="cg-metro-note" id="cgBpmNote"></p>
+  </div>
+  </div>
+  <ol class="cg-lane" id="cgLane" aria-label="コード進行（光っているコードを弾きます）"></ol>
+  <p id="cgStatus" class="small" role="status"></p>
+  <details class="drawer cg-rewards"><summary>ゲームの動きを選ぶ<span class="subhead-note">motions</span></summary>
+    <p class="small">ゲームでラジコンを動かしている間は、コードとコマンドの一覧の代わりに、ここの動きだけを送ります。正しく弾けたとき（テンポに合わせるでは Perfect・Good の小節）は正解の動きを ${secs(REWARD_KINDS[0].ms)}、間違えたとき（違うコード・Miss の小節）は不正解の動きを ${secs(REWARD_KINDS[1].ms)}、コンボが ${REWARD_EVERY} 回続くたびにごほうびの動きを ${secs(REWARD_KINDS[2].ms)}（${REWARD_EVERY * 2}・${REWARD_EVERY * 3} コンボではもっと大きな動き）、クリアしたら ${secs(REWARD_KINDS[5].ms)} 送り、そのあとは次に弾くまで止まります（「なし」は止まったまま）。不正解が続くと、2回目からはミスのたびに脚を開いて1段ずつ腰を落とし（Game_02〜06。5段目まで）、座ったまま次を待ちます。座っているときに正しく弾けると、正解の動きの代わりに立ち上がります（Game_07。やめたときも立ち上がります）。コンボとクリアの動きは、次のコードが弾けても最後まで続きます。初期値は車輪を使わない、その場の動きです。</p>
+    <div class="cg-reward-rows" id="cgRewardRows"></div>
+  </details>`;
+}
+
+// root: the element the game goes into. where: 'page' or 'tab' (gameMarkup).
 // config(): 06's current setup (its hold / releaseHold / minScore are used here too).
-// startDemo(chords, progressionIndex) / stopDemo(): 06's synthesized strumming (it restarts the audio).
-// onPlay(running, robot): a game starts (robot = 「ラジコンも動かす」 is on) or ends; 06 then sends its commands.
-export function initChordGame({config, startDemo, stopDemo, onPlay = () => {}}) {
+// caption(command): the motion's name (05). startDemo(chords, progressionIndex) / stopDemo(): 06's synthesized
+// strumming (it restarts the audio). inputHint: what to do when no sound comes.
+// onPlay(running, robot, finished): a game starts (robot = 「ラジコンも動かす」 is on) or ends (finished = cleared, so a
+// victory motion may still be playing); 06 then sends its commands.
+// reward({kind, command, ms, hold}): a ゲームの動き to send for ms (command '': STOP), then STOP until the next one
+// (hold: it stays, for sitting after misses in a row).
+export function initChordGame({root, where = 'page', config, caption = id => id, startDemo, stopDemo, inputHint, onPlay = () => {}, reward = () => {}}) {
+  root.innerHTML = gameMarkup(where);
   let game = null, classifier = null, strums = null, prog = 0, withDemo = false, flash = null, frame = 0, note = '';
+  let withRobot = false, shownReward = null, rewardTimer = 0; // shownReward: {kind, text, until} on the stage
+  let missStreak = 0; // wrong chords in a row: the robot sits lower with each (chord-game.js gameMotion)
   let drawn = {lane: '', now: '', score: '', dots: ''}, shownLit = null; // what is on screen, to redraw only what changed
   // Metronome click: its own AudioContext; frame time -> page time by the smallest delay seen (offset).
   let click = null, offset = Infinity, clicked = -Infinity;
@@ -47,6 +110,38 @@ export function initChordGame({config, startDemo, stopDemo, onPlay = () => {}}) 
   $('cgBpmDown').onclick = () => setBpm(Number($('cgBpm').value) - 1);
   $('cgBpmUp').onclick = () => setBpm(Number($('cgBpm').value) + 1);
 
+  // ---------- ゲームの動き: settings (saved, shared with the other tab) ----------
+  const rewards = () => { try { return normalizeRewards(JSON.parse(localStorage.getItem(REWARD_KEY) || 'null'), COMMAND_IDS); } catch { return normalizeRewards(null, COMMAND_IDS); } };
+  const saveRewards = r => { try { localStorage.setItem(REWARD_KEY, JSON.stringify(r)); } catch {} };
+  const option = (id, selected) => `<option value="${id}"${id === selected ? ' selected' : ''}>${id}　${esc(caption(id))}</option>`;
+  function renderRewards() {
+    const r = rewards();
+    $('cgRewardRows').innerHTML = REWARD_KINDS.map(k => `<label class="cg-reward-row"><span>${k.name}</span>
+      <select data-kind="${k.id}" aria-label="${k.name}の動き"><option value=""${r[k.id] === '' ? ' selected' : ''}>なし</option>
+      ${COMMAND_SETS.map(set => `<optgroup label="${set.prefix}">${setCommands(set.id).map(id => option(id, r[k.id])).join('')}</optgroup>`).join('')}</select></label>`).join('');
+  }
+  $('cgRewardRows').onchange = e => { const kind = e.target.dataset.kind; if (kind) saveRewards({...rewards(), [kind]: e.target.value}); };
+  addEventListener('storage', e => { if (e.key === REWARD_KEY) renderRewards(); });
+  const REWARD_WORD = {correct: '正解！', miss: '不正解…', combo1: 'ごほうび！', combo2: 'ごほうび！', combo3: 'ごほうび！', clear: 'クリアのダンス！'};
+  // One step's motion: shown on the stage (combos, the clear and wrong chords; a correct chord already shows its
+  // rating), and sent to the robot while the game moves it. '' = none: the robot stops.
+  function earn(r) {
+    if (!r) return;
+    // The misses in a row count even while a combo or clear motion plays; the stand-up comes with the next right chord.
+    const before = missStreak;
+    missStreak = r.kind === 'miss' ? missStreak + 1 : 0;
+    const playing = shownReward && performance.now() < shownReward.until ? shownReward.kind : null;
+    if (!replacesReward(playing, r.kind)) return;
+    const command = gameMotion(r.kind, r.kind === 'miss' ? missStreak : before, rewards()), kind = REWARD_KINDS.find(k => k.id === r.kind);
+    // Sitting (misses in a row) stays after its time: the main page sends no STOP after it.
+    if (withRobot) reward({kind: r.kind, command, ms: kind.ms, hold: r.kind === 'miss' && missStreak >= 2});
+    const what = r.kind.startsWith('combo') ? `${r.combo} コンボ ` : r.kind === 'miss' && missStreak > 1 ? `${missStreak} 回連続 ` : '';
+    const text = r.kind === 'correct' ? (before > 0 && command ? `立ち直った！　${caption(command)}` : '')
+      : `${what}${REWARD_WORD[r.kind]}${command ? `　${caption(command)}` : ''}`;
+    shownReward = {kind: r.kind, text, until: performance.now() + kind.ms, robot: withRobot};
+    clearTimeout(rewardTimer); rewardTimer = setTimeout(schedule, kind.ms + 50);
+  }
+
   function start() {
     prog = Number($('cgProg').value);
     const chords = progressionChords(PROGRESSIONS[prog]), mode = $('cgMode').value;
@@ -61,13 +156,17 @@ export function initChordGame({config, startDemo, stopDemo, onPlay = () => {}}) 
     // The click needs a user gesture to start its audio: this one.
     if (mode === 'tempo' && $('cgClick').checked) { try { click ??= new AudioContext(); click.resume(); } catch { click = null; } }
     offset = Infinity; clicked = -Infinity;
-    flash = null; note = withDemo ? '' : '音を待っています。01 で G3 入力を開始してください（ギターなしなら「お手本の音を鳴らす」をオン）。';
-    onPlay(true, $('cgRobot').checked);
+    flash = null; shownReward = null; missStreak = 0; note = withDemo ? '' : inputHint ?? '音を待っています。01 で G3 入力を開始してください（ギターなしなら「お手本の音を鳴らす」をオン）。';
+    withRobot = $('cgRobot').checked;
+    onPlay(true, withRobot);
     syncControls(); render();
   }
   function stop(why) {
     if (!game || game.phase === 'done') return;
-    game = null; note = why; onPlay(false); syncControls(); render();
+    // Sitting after misses: it stands up before the robot is left alone (finished: let that motion play out).
+    const sitting = withRobot && missStreak > 0;
+    if (sitting) reward({kind: 'stand', command: gameMotion('correct', missStreak, rewards()), ms: REWARD_KINDS[0].ms});
+    game = null; note = why; shownReward = null; missStreak = 0; onPlay(false, withRobot, sitting); syncControls(); render();
   }
   $('cgStart').onclick = start;
   $('cgStop').onclick = () => { const demo = withDemo; stop('やめました。'); if (demo) stopDemo(); };
@@ -76,7 +175,7 @@ export function initChordGame({config, startDemo, stopDemo, onPlay = () => {}}) 
     const s = game.summary(), key = bestKey(), all = best(), before = all[key];
     if (before === undefined || s.score > before) { all[key] = s.score; try { localStorage.setItem(BEST_KEY, JSON.stringify(all)); } catch {} }
     note = '';
-    onPlay(false);
+    onPlay(false, withRobot, true);
     syncControls();
     // Not inside this analysis frame: stopping the audio clears what the rest of the frame's handling reads (app.js).
     if (withDemo) setTimeout(stopDemo, 0);
@@ -107,7 +206,7 @@ export function initChordGame({config, startDemo, stopDemo, onPlay = () => {}}) 
   function schedule() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); }
   const put = (id, el, html) => { if (drawn[id] !== html) { drawn[id] = html; $(el).innerHTML = html; } };
   const chip = (k, cls, rating = null) => `<li class="cg-chord ${cls}" style="--mood:${TYPE[k.type].color}">
-      <b>${esc(chordName(k.root, k.type))}</b>${chordDiagram(k.root, k.type, {width: 46})}
+      <b>${esc(chordName(k.root, k.type))}</b>${chordDiagram(k.root, k.type, {width: 56})}
       <span class="cg-rating">${rating ? RATINGS[rating].name : ''}</span></li>`;
   function renderMetronome(v) {
     const tempo = game?.mode === 'tempo' && game.phase === 'play';
@@ -150,7 +249,7 @@ export function initChordGame({config, startDemo, stopDemo, onPlay = () => {}}) 
       put('score', 'cgScore', `<b>${s.score}</b><span>点${s.score >= b ? '（ベスト）' : `　ベスト ${b}`}</span><small>最大コンボ ${s.maxCombo}</small>`);
     } else if (target && game) {
       const why = v.countdown ? `${v.countdown}…　最初は ${chordName(target.root, target.type)}` : game.mode === 'wait' ? 'このコードを弾いてください' : '拍に合わせてストローク';
-      put('now', 'cgNow', `<div class="cg-target"><b>${esc(chordName(target.root, target.type))}</b>${chordDiagram(target.root, target.type, {width: 110})}</div>
+      put('now', 'cgNow', `<div class="cg-target"><b>${esc(chordName(target.root, target.type))}</b>${chordDiagram(target.root, target.type, {width: 240})}</div>
         <p class="cg-sub">${why}</p>`);
       put('score', 'cgScore', `<b>${game.score}</b><span>点</span><small>${game.combo > 1 ? `${game.combo} コンボ` : '&nbsp;'}</small>
         <em class="cg-flash ${showFlash ? flash.rating : ''}">${showFlash ? RATINGS[flash.rating].name : ''}</em>`);
@@ -159,24 +258,33 @@ export function initChordGame({config, startDemo, stopDemo, onPlay = () => {}}) 
       put('score', 'cgScore', game ? `<b>${game.score}</b><span>点</span>` : `<span>ベスト ${best()[bestKey()] ?? '—'}</span>`);
     }
     renderMetronome(v);
+    const showReward = shownReward && performance.now() < shownReward.until ? shownReward : null;
+    $('cgRewardShow').dataset.kind = showReward?.kind ?? '';
+    $('cgRewardShow').textContent = showReward?.text ? showReward.text + (showReward.robot ? '' : '（ラジコンは動かしていません）') : '';
     $('cgStatus').textContent = game?.phase === 'ready' || !playing ? note : '';
   }
 
-  syncControls(); render();
+  syncControls(); renderRewards(); render();
   return {
+    // The motions' names changed (05), or arrived (the tab gets them from the main page).
+    refresh() { renderRewards(); },
     // Every analysis frame (from 06's feed).
     feed(f, silent) {
       if (!game || game.phase === 'done') return;
       offset = Math.min(offset, performance.now() / 1000 - f.time);
       const {chord} = classifier.step(f, silent);
+      const before = {combo: game.combo, mistakes: game.mistakes};
       const events = game.step(f.time, chord, strums.step(f));
       if (events.length) flash = {rating: events.at(-1).rating, at: performance.now()};
+      earn(rewardFor(before, game, events));
       scheduleClicks();
       if (game.phase === 'done') finish();
       schedule();
     },
     // The audio stopped (06 reset): a game being played ends.
     reset() { if (game && game.phase !== 'done') stop('音が止まったので終了しました。'); },
+    // End a game being played as 「やめる」 does (its demo stops too), with why on the screen.
+    quit(why) { if (!game || game.phase === 'done') return; const demo = withDemo; stop(why); if (demo) stopDemo(); },
     // Choose a progression (from its card) and show the game.
     open(index) {
       if (game && game.phase !== 'done') return;

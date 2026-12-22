@@ -1,15 +1,19 @@
 // 06 コードで動かす: shows the chord being strummed and the 12 notes heard, edits the chord list and its commands,
 // and (in chord mode) sends the command to the robot (robot-ui.js fromPlayMode). The judging itself is chord.js.
-import {COMMAND_IDS} from './motion.js';
+import {COMMAND_IDS, COMMAND_SETS, setCommands} from './motion.js';
+import {every} from './clock.js';
 import {motionDiagram} from './diagram.js';
-import {CHORD_TYPES, ChordClassifier, DEFAULT_CHORD_CONFIG, MAX_CHORDS, PROGRESSIONS, ROOT_NAMES, TYPE_IDS, chordName, chordNotes, copyChordConfig, progressionChords, renewChordCommands, sameChord, upgradeChordConfig, validateChordConfig} from './chord.js';
+import {CHORD_TYPES, ChordClassifier, DEFAULT_CHORD_CONFIG, MAX_CHORDS, PROGRESSIONS, ROOT_NAMES, TYPE_IDS, chordName, chordNotes, copyChordConfig, progressionChords, renameChordCommands, renewChordCommands, sameChord, upgradeChordConfig, validateChordConfig} from './chord.js';
 import {CHORD_SECONDS, makeChordDemo} from './chord-demo.js';
 import {chordDiagram} from './chord-shapes.js';
-import {initChordGame} from './chord-game-ui.js';
+import {CHORD_CHANNEL, initChordGame} from './chord-game-ui.js';
+import {replacesReward} from './chord-game.js';
 
 const $ = id => document.getElementById(id);
-const STORAGE_KEY = 'guitar-motion-lab/chord/v2';
-// v1 = commands of the motion set before 2026-12-18: moved over with renewChordCommands (chord.js).
+const STORAGE_KEY = 'guitar-motion-lab/chord/v3';
+// v2 = commands as letters A-Z (until 2026-12-21): moved over with renameChordCommands (chord.js).
+const V2_STORAGE_KEY = 'guitar-motion-lab/chord/v2';
+// v1 = commands of the motion set before 2026-12-18: moved over with renewChordCommands, then renameChordCommands.
 const V1_STORAGE_KEY = 'guitar-motion-lab/chord/v1';
 const FOLD_KEY = 'guitar-motion-lab/chord/folds'; // which of the two drawers (progressions / chord list) are open
 const TYPE = Object.fromEntries(CHORD_TYPES.map(t => [t.id, t]));
@@ -33,13 +37,25 @@ export function initChord({robot, playDemo, stopDemo}) {
   let demo = null;      // the chords the demo strums now ([{root, type}]), or null
   let demoSource = null; // 'list' (the chord list) or the index of the progression it strums
   let gameTurnedOn = false; // chord mode was turned on by the practice game (see onPlay)
+  // コード入力モード (robot-ui.js play mode 'chord'): switched by the page's mode switch (app.js), the 「コードで遊ぶ」
+  // tab or a game; this follows it (onPlayMode below).
+  let chordMode = false;
   let shown = '', frame = 0;
   const classifier = new ChordClassifier(config);
+  // ゲームの動き from a game (this page's or the 「コードで遊ぶ」 tab's): {kind, command, until} sent instead of the
+  // chord's command until then (see onPlay). The clock keeps its rate while this tab is in the background (the game may be
+  // played in the other tab). offAfterReward: the game ended while its victory motion plays; chord mode goes off after.
+  let override = null, stopTicker = null, offAfterReward = false, gameDrives = false;
+  // held: a game motion that stays after its time (sitting after misses in a row): not followed by STOP, which would
+  // stand the robot up (the sketch returns to the first pose on STOP).
+  let held = null;
+  const channel = new BroadcastChannel(CHORD_CHANNEL);
 
   function load() {
     try {
-      const current = localStorage.getItem(STORAGE_KEY);
-      const saved = current !== null ? JSON.parse(current) : renewChordCommands(upgradeChordConfig(JSON.parse(localStorage.getItem(V1_STORAGE_KEY) || 'null')));
+      const current = localStorage.getItem(STORAGE_KEY), v2 = localStorage.getItem(V2_STORAGE_KEY);
+      const saved = current !== null ? JSON.parse(current) : v2 !== null ? renameChordCommands(JSON.parse(v2))
+        : renameChordCommands(renewChordCommands(upgradeChordConfig(JSON.parse(localStorage.getItem(V1_STORAGE_KEY) || 'null'))));
       if (validateChordConfig(saved)) return saved;
     } catch {}
     return copyChordConfig(DEFAULT_CHORD_CONFIG);
@@ -50,15 +66,17 @@ export function initChord({robot, playDemo, stopDemo}) {
     config = next; classifier.config = config;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch {}
     renderEditor(); shown = ''; schedule();
-    followDemo();
+    followDemo(); postState();
     return true;
   }
   const edit = change => { const next = copyChordConfig(config); change(next); return commit(next); };
   const note = text => { $('chordEditStatus').textContent = text; };
 
   // ---------- editor ----------
-  const commandOptions = selected => ['STOP', ...COMMAND_IDS].map(id =>
-    `<option value="${id}"${id === selected ? ' selected' : ''}>${id === 'STOP' ? 'STOP　止まる' : `${id}　${esc(robot.caption(id))}`}</option>`).join('');
+  const option = (id, selected) => `<option value="${id}"${id === selected ? ' selected' : ''}>${id === 'STOP' ? 'STOP　止まる' : `${id}　${esc(robot.caption(id))}`}</option>`;
+  // STOP, then the commands grouped by set (Hype / HypeUp / Chill ...).
+  const commandOptions = selected => option('STOP', selected) + COMMAND_SETS.map(set =>
+    `<optgroup label="${set.prefix}（${esc(set.name)}）">${setCommands(set.id).map(id => option(id, selected)).join('')}</optgroup>`).join('');
   const rootOptions = selected => ROOT_NAMES.map((name, i) => `<option value="${i}"${i === selected ? ' selected' : ''}>${name}</option>`).join('');
   const typeOptions = selected => CHORD_TYPES.map(t => `<option value="${t.id}"${t.id === selected ? ' selected' : ''}>${t.name}</option>`).join('');
   const chart = (command, color) => `<span class="scale-row-chart" title="${esc(`${command}　${robot.caption(command)}`)}">${motionDiagram(robot.program(command), color)}</span>`;
@@ -69,7 +87,7 @@ export function initChord({robot, playDemo, stopDemo}) {
       const t = TYPE[k.type], name = chordName(k.root, k.type), off = !config.types.includes(k.type);
       return `<div class="chord-row${off ? ' warn' : ''}" data-i="${i}" style="--mood:${t.color}">
         <div class="chord-row-head"><b>${esc(name)}</b><span class="chord-row-notes">${chordNotes(k.root, k.type).map(pc => `<i>${ROOT_NAMES[pc]}</i>`).join('')}</span></div>
-        <span class="chord-row-shape">${chordDiagram(k.root, k.type, {width: 54})}</span>
+        <span class="chord-row-shape">${chordDiagram(k.root, k.type, {width: 80})}</span>
         <label class="chord-row-pick"><span>コード</span><span class="chord-row-chord">
           <select data-act="root" aria-label="${i + 1}番目のコードの根音">${rootOptions(k.root)}</select>
           <select data-act="type" aria-label="${i + 1}番目のコードの種類">${typeOptions(k.type)}</select></span></label>
@@ -101,7 +119,7 @@ export function initChord({robot, playDemo, stopDemo}) {
       const chords = progressionChords(prog), lack = missing(chords);
       const seq = chords.map(k => {
         const row = rowFor(k), command = row ? row.command : config.other, name = chordName(k.root, k.type);
-        return `<li class="${row ? '' : 'unlisted'}" style="--mood:${TYPE[k.type].color}" title="${esc(`${name} → ${command}${command === 'STOP' ? '' : `　${robot.caption(command)}`}${row ? '' : '（一覧にない）'}`)}"><b>${esc(name)}</b>${chordDiagram(k.root, k.type, {width: 44})}<span>${command}</span></li>`;
+        return `<li class="${row ? '' : 'unlisted'}" style="--mood:${TYPE[k.type].color}" title="${esc(`${name} → ${command}${command === 'STOP' ? '' : `　${robot.caption(command)}`}${row ? '' : '（一覧にない）'}`)}"><b>${esc(name)}</b>${chordDiagram(k.root, k.type, {width: 54})}<span>${command}</span></li>`;
       }).join('');
       const room = config.chords.length + lack.length <= MAX_CHORDS;
       return `<div class="chord-prog${demoSource === pi ? ' playing' : ''}" data-prog="${pi}">
@@ -178,11 +196,14 @@ export function initChord({robot, playDemo, stopDemo}) {
   $('chordReset').onclick = () => { if (commit(copyChordConfig(DEFAULT_CHORD_CONFIG))) note('06 の設定を初期値に戻しました。'); };
 
   // ---------- mode ----------
-  $('chordOn').onchange = () => {
-    robot.setPlayMode('chord', $('chordOn').checked);
-    robot.fromPlayMode('chord', result.command);
-  };
-  robot.onPlayMode(mode => { $('chordOn').checked = mode === 'chord'; if (mode !== 'chord') gameTurnedOn = false; shown = ''; schedule(); });
+  // Turned on: the chord being played goes to the robot at once. Turned off (通常演奏モード): a game played on this
+  // page ends, as its panel is no longer shown (one in the 「コードで遊ぶ」 tab goes on there).
+  robot.onPlayMode(mode => {
+    chordMode = mode === 'chord';
+    if (chordMode) toRobot();
+    else { gameTurnedOn = false; offAfterReward = false; game?.quit('通常演奏モードに切り替えたので終了しました。'); }
+    shown = ''; schedule(); postState();
+  });
 
   // ---------- demo: strum the chords of the list in order ----------
   const listChords = () => config.chords.length ? listOf(config.chords) : DEMO_FALLBACK;
@@ -224,7 +245,7 @@ export function initChord({robot, playDemo, stopDemo}) {
   }
   function renderStage() {
     frame = 0;
-    const on = $('chordOn').checked, chord = result.chord, type = chord ? TYPE[chord.type] : null;
+    const on = chordMode, chord = result.chord, type = chord ? TYPE[chord.type] : null;
     // the bars every time (they move with the sound); the chord tones (of the chord, else of the one heard) lit
     const lit = chord ? chordNotes(chord.root, chord.type)
       : result.heard && result.heard.type !== 'note' && result.heard.score >= config.minScore ? chordNotes(result.heard.root, result.heard.type) : [];
@@ -234,7 +255,7 @@ export function initChord({robot, playDemo, stopDemo}) {
       li.dataset.on = String(lit.includes(pc));
     });
     const listed = chord && config.chords.findIndex(k => sameChord(k, chord));
-    const key = [chord && chordName(chord.root, chord.type), result.command, result.silent, on, why(), listed].join('|');
+    const key = [chord && chordName(chord.root, chord.type), effective(), result.silent, on, why(), listed].join('|');
     if (key === shown) return;
     shown = key;
     const stage = $('chordStage');
@@ -243,36 +264,97 @@ export function initChord({robot, playDemo, stopDemo}) {
     $('chordName').textContent = chord ? chordName(chord.root, chord.type) : '—';
     $('chordType').textContent = chord ? `${type.name} · ${chordNotes(chord.root, chord.type).map(pc => ROOT_NAMES[pc]).join(' ')}${listed >= 0 ? '' : ' · 一覧にないコード'}`
       : result.silent ? '無音' : 'コードなし';
-    $('chordCommand').textContent = result.command;
-    $('chordCommand').title = robot.caption(result.command);
+    const sending = effective();
+    $('chordCommand').textContent = sending;
+    $('chordCommand').title = robot.caption(sending) + (override || gameDrives ? '（ゲームの動き）' : '');
     $('chordWhy').innerHTML = why();
     // the row that is sending now
     for (const row of $('chordRows').querySelectorAll('[data-i]')) row.classList.toggle('active', !result.silent && Number(row.dataset.i) === listed);
     for (const row of $('chordFallbacks').children)
       row.classList.toggle('active', !result.silent && (row.dataset.fallback === 'other' ? !!chord && listed < 0 : !chord));
-    $('chordBadge').textContent = on ? (result.command === 'STOP' ? 'コードモード' : `送信中 ${result.command}`) : '待機中';
-    $('chordBadge').classList.toggle('active', on && result.command !== 'STOP');
+    $('chordBadge').textContent = on ? (sending === 'STOP' ? 'コード入力モード' : `送信中 ${sending}`) : '待機中';
+    $('chordBadge').classList.toggle('active', on && sending !== 'STOP');
   }
 
-  // While a game is played the robot moves too: chord mode is turned on (the commands of the chord list above, sent
-  // from 06's own judging), and off again after the game if the game turned it on (gameTurnedOn).
-  function onPlay(running, withRobot) {
-    if (running && withRobot && !$('chordOn').checked) {
-      robot.setPlayMode('chord', true); robot.fromPlayMode('chord', result.command); gameTurnedOn = true;
-    } else if (!running && gameTurnedOn) {
-      gameTurnedOn = false;
-      if ($('chordOn').checked) robot.setPlayMode('chord', false);
+  // While a game is played with the robot (gameDrives), it gets the game's motions only (correct / incorrect, combos,
+  // the clear: reward below) and STOP in between, not the chord list. Chord mode is turned on for it, and off again
+  // after the game if the game turned it on (gameTurnedOn) - once the victory motion has played, when the game was
+  // cleared (finished).
+  function onPlay(running, withRobot, finished = false) {
+    if (running) {
+      gameDrives = withRobot;
+      if (withRobot && !chordMode) { robot.setPlayMode('chord', true); gameTurnedOn = true; }
+      toRobot();
+      return;
     }
+    gameDrives = false; held = null;
+    if (!finished) endReward();
+    if (override) { offAfterReward = gameTurnedOn; return; }
+    toRobot();
+    turnOffAfterGame();
   }
-  const game = initChordGame({config: () => config, startDemo: (chords, pi) => startDemo(chords, pi), stopDemo: () => stopDemo(), onPlay});
+  function turnOffAfterGame() {
+    offAfterReward = false;
+    if (!gameTurnedOn) return;
+    gameTurnedOn = false;
+    if (chordMode) robot.setPlayMode('chord', false);
+  }
+  // ---------- ゲームの動き ----------
+  const effective = () => override ? override.command : gameDrives ? held ?? 'STOP' : result.command;
+  // The game's motions go as they are (not swapped for ランダム動作); again: a new one runs even if it is the same.
+  // idle: silent with STOP in effect (true), or with the pose a game keeps ('keep': sitting; then only motions that move
+  // the body alone): an idle motion now and then (robot-ui.js idle).
+  const toRobot = (again = false) => robot.fromPlayMode('chord', effective(), {exact: gameDrives || !!override, again,
+    idle: !override && result.silent && (effective() === 'STOP' || (held !== null && effective() === held && 'keep'))});
+  // command '' (none chosen): STOP for that while. A correct chord does not cut a combo or clear motion short.
+  // hold: the motion stays after its time instead of STOP (it ends in a pose to keep).
+  function reward({kind, command, ms, hold = false}) {
+    const playing = override && performance.now() < override.until ? override.kind : null;
+    if (!replacesReward(playing, kind)) return;
+    override = {kind, command: command || 'STOP', until: performance.now() + ms};
+    held = hold && command ? command : null;
+    stopTicker ??= every(100, () => { if (override && performance.now() >= override.until) endReward(); });
+    toRobot(true);
+    shown = ''; schedule();
+  }
+  function endReward() {
+    stopTicker?.(); stopTicker = null;
+    if (!override) return;
+    override = null;
+    toRobot();
+    if (offAfterReward) turnOffAfterGame();
+    shown = ''; schedule();
+  }
+  const game = initChordGame({root: $('cgRoot'), where: 'page', config: () => config, caption: id => robot.caption(id),
+    startDemo: (chords, pi) => startDemo(chords, pi), stopDemo: () => stopDemo(), onPlay, reward});
+
+  // ---------- the 「コードで遊ぶ」 tab (chord-play.html): it shows the judging and plays the game from this page's frames ----------
+  const captions = () => Object.fromEntries(COMMAND_IDS.map(id => [id, robot.caption(id)]));
+  function postState() { channel.postMessage({type: 'state', config, chordMode, captions: captions()}); }
+  // The tab's game: its own chord mode use (gameTurnedOn) and rewards go through the same functions as this page's.
+  channel.onmessage = ({data}) => {
+    if (data?.type === 'hello') postState();
+    if (data?.type === 'chordMode') { robot.setPlayMode('chord', !!data.on); toRobot(); }
+    if (data?.type === 'demo' && Array.isArray(data.chords) && data.chords.length) {
+      startDemo(data.chords.map(({root, type}) => ({root, type})), Number.isInteger(data.prog) && PROGRESSIONS[data.prog] ? data.prog : 'list');
+      channel.postMessage({type: 'demo-started'});
+    }
+    if (data?.type === 'demoStop') stopDemo();
+    if (data?.type === 'play') onPlay(!!data.running, !!data.robot, !!data.finished);
+    if (data?.type === 'reward' && typeof data.kind === 'string' && (data.command === '' || COMMAND_IDS.includes(data.command)) && Number.isFinite(data.ms))
+      reward({kind: data.kind, command: data.command, ms: Math.min(Math.max(data.ms, 0), 10000), hold: data.hold === true});
+  };
+  postState();
   renderEditor(); renderStage();
   return {
-    // Every analysis frame, with 03's silence judgement (its gate and hold).
-    feed(f, silent) {
+    // Every analysis frame, with 03's silence judgement (its gate and hold); mode: 'live' or 'demo' (for the tab).
+    feed(f, silent, mode) {
       result = classifier.step(f, silent);
       game.feed(f, silent);
       chroma = silent ? null : f.chroma;
-      robot.fromPlayMode('chord', result.command);
+      toRobot();
+      channel.postMessage({type: 'frame', mode, f: {time: f.time, db: f.db, chroma: f.chroma, flux: f.flux, onset: f.onset}, silent,
+        chord: result.chord && {root: result.chord.root, type: result.chord.type}, heard: result.heard, command: effective(), reward: override?.kind ?? (gameDrives ? 'game' : null)});
       schedule();
     },
     reset() {
@@ -281,10 +363,11 @@ export function initChord({robot, playDemo, stopDemo}) {
       demo = null; demoSource = null; $('chordDemoStatus').textContent = ''; $('chordDemoStop').disabled = true;
       if (progression) { $('chordProgStatus').textContent = ''; renderProgressions(); }
       classifier.reset(); result = {chord: null, command: 'STOP', heard: null, candidate: null, silent: true}; chroma = null;
-      robot.fromPlayMode('chord', 'STOP');
+      toRobot();
+      channel.postMessage({type: 'stop'});
       shown = ''; schedule();
     },
     // The 05 programs changed (names / diagrams of the commands).
-    refresh() { renderEditor(); shown = ''; schedule(); }
+    refresh() { renderEditor(); game.refresh(); shown = ''; schedule(); postState(); }
   };
 }

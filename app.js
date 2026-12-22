@@ -1,8 +1,8 @@
 import {encodeWav} from './recording.js';
-import {clamp, noteName} from './analysis.js';
+import {clamp} from './analysis.js';
 import {BODY_RATE_KEYS, GESTURES, SILENCE, COMMAND_LETTERS, DEFAULT_GESTURE_CONFIG, DROPPED_GESTURES, DROPPED_SETTINGS, FULL_MIN_RANGE, GESTURE_DEMO_SECONDS, PlayingClassifier, fullDbFromPlaying, makeGestureDemo, validateGestureConfig} from './gestures.js';
 import {analyzeTake, takeCsv} from './take.js';
-import {keptCommand} from './motion.js';
+import {COMMAND_SETS, commandSet, keptCommand, renamedCommand} from './motion.js';
 import {selectChannel} from './comparison.js';
 import {initRobot} from './robot-ui.js';
 import {initChord} from './chord-ui.js';
@@ -10,13 +10,16 @@ import {every} from './clock.js';
 import {MOTION_GROUPS, groupOf} from './motion-groups.js';
 import {JUDGE_CHANNEL, readTheme} from './judge-map.js';
 const $ = id => document.getElementById(id);
-const STORAGE_KEY = 'guitar-motion-lab/gesture-config/v3';
-// v2 = commands of the motion set before 2026-12-18: a kept motion moves to its new letter (motion.js keptCommand),
-// a removed one takes the style's new default.
+const STORAGE_KEY = 'guitar-motion-lab/gesture-config/v4';
+// v3 = commands as letters A-Z (until 2026-12-21): each moves to its name now, the same motion (motion.js renamedCommand).
+const V3_STORAGE_KEY = 'guitar-motion-lab/gesture-config/v3';
+// v2 = commands of the motion set before 2026-12-18: a kept motion moves to its letter of v3 (motion.js keptCommand),
+// then to its name; a removed one takes the style's new default.
 const V2_STORAGE_KEY = 'guitar-motion-lab/gesture-config/v2';
 function renewAssignments(saved, defaults) {
-  return saved && Object.fromEntries(Object.entries(saved).map(([style, old]) => [style, keptCommand(old) ?? defaults[style] ?? old]));
+  return saved && Object.fromEntries(Object.entries(saved).map(([style, old]) => [style, renamedCommand(keptCommand(old)) ?? defaults[style] ?? old]));
 }
+const renameAssignments = saved => saved && Object.fromEntries(Object.entries(saved).map(([style, old]) => [style, renamedCommand(old) ?? old]));
 const ATTACK_DB = 6, LIVE_SECONDS = 10;
 const STYLE = Object.fromEntries([...GESTURES, SILENCE].map(g => [g.id, g]));
 const THEME = readTheme();
@@ -34,6 +37,7 @@ let recorder = null, recordingUrl = null, recordingTimer = null, recordingId = 0
 function finishRecording() {
   clearTimeout(recordingTimer);
   $('recordStop').disabled = true;
+  $('tabRec').dataset.live = 'false';
   if (!recorder) return;
   const active = recorder; recorder = null;
   session?.worklet?.port.postMessage({recordId: null});
@@ -57,6 +61,7 @@ $('record').onclick = () => {
   recorder = {id: ++recordingId, chunks: [], sampleRate: session.context.sampleRate};
   session.worklet.port.postMessage({recordId: recorder.id});
   $('record').disabled = true; $('recordStop').disabled = false;
+  $('tabRec').dataset.live = 'true'; // the tab's dot pulses, also while the other tab is open
   message('recordStatus', '録音中…（最大10分）');
   recordingTimer = setTimeout(finishRecording, 10 * 60 * 1000);
 };
@@ -181,6 +186,7 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape') stopAudio(); }
 window.addEventListener('pagehide', () => stopAudio());
 if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', () => devices().catch(() => {}));
 devices().catch(() => {});
+// The input level and the strength the judgement uses (01). (02 演奏の特徴 was removed on 2026-12-22.)
 function renderFeatures() {
   const f = feature;
   $('level').textContent = f && f.db > -120 ? f.db.toFixed(1) : '−∞';
@@ -190,21 +196,7 @@ function renderFeatures() {
   // The strength the judgement uses (loudness over ~0.2 s, 100 at 強く弾いた音), not the level of this frame.
   $('intensity').innerHTML = `${Math.round(f && decision ? decision.metrics.intensity * 100 : 0)}<small> / 100</small>`;
   $('distortion').textContent = !settings.detectDistortion ? '歪み対応: OFF' : !f ? '歪み: —' : f.distorted ? `歪み: ON（音量の重み ${settings.distortedLevelWeight}）` : `歪み: OFF（音量の重み ${settings.levelWeight}）`;
-  $('onsetRate').textContent = decision ? `直近1.5秒 ${decision.metrics.onsetRate.toFixed(1)} 回/秒` : '— 回/秒';
-  const clear = f?.f0 && f.pitchClarity >= .85;
-  $('pitch').textContent = clear ? noteName(f.f0) : '—';
-  $('pitchHz').textContent = clear ? `${f.f0.toFixed(1)} Hz` : '和音・ノイズでは表示しません';
-  $('clarity').textContent = f?.f0 ? `${Math.round(f.pitchClarity * 100)}%` : '—';
-  $('attacks').textContent = f?.onsetCount || 0;
-  $('bpm').textContent = f?.bpm ? `${Math.round(f.bpm)} BPM` : '—';
-  $('tempoStatus').textContent = f?.bpm ? `拍への揃い ${Math.round(f.tempoConfidence * 100)}%` : 'コードのストロークか単音を5回以上、一定のリズムで弾くと推定';
-  $('centroid').textContent = f?.centroid ? `${Math.round(f.centroid)} Hz` : '—';
-  if (session?.ready && !fullProbe) message('status', !isFresh() ? '新しい音声を待っています。' : f?.clipped ? '入力が上限付近です。G3の出力を下げてください。' : f.db <= settings.gateDb ? '入力待ち · 音を鳴らしてください' : decision?.state === SILENCE.id && f.db <= settings.startDb ? `音量が小さいため送信しません（${settings.startDb} dBFSを超えると開始）` : '信号を解析中 · 演奏の特徴を表示しています');
-  const canvas = $('wave'), dpr = window.devicePixelRatio || 1, w = canvas.clientWidth || 900, h = canvas.clientHeight || 160;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
-  const pen = canvas.getContext('2d'); pen.setTransform(dpr, 0, 0, dpr, 0, 0); pen.clearRect(0, 0, w, h);
-  pen.strokeStyle = THEME.line; pen.lineWidth = 1; pen.beginPath(); pen.moveTo(0, h / 2); pen.lineTo(w, h / 2); pen.stroke();
-  if (f) { pen.strokeStyle = f.clipped ? THEME.danger : THEME.ink; pen.lineWidth = 1.5; pen.lineJoin = 'round'; pen.beginPath(); f.wave.forEach((v, i) => { const x = i / (f.wave.length - 1) * w, y = h / 2 - v * h * .45; i ? pen.lineTo(x, y) : pen.moveTo(x, y); }); pen.stroke(); }
+  if (session?.ready && !fullProbe) message('status', !isFresh() ? '新しい音声を待っています。' : f?.clipped ? '入力が上限付近です。G3の出力を下げてください。' : f.db <= settings.gateDb ? '入力待ち · 音を鳴らしてください' : decision?.state === SILENCE.id && f.db <= settings.startDb ? `音量が小さいため送信しません（${settings.startDb} dBFSを超えると開始）` : '信号を解析中');
 }
 
 setInterval(() => { renderFeatures(); renderCommand(); }, 50); stopAudio();
@@ -213,7 +205,9 @@ setInterval(() => { renderFeatures(); renderCommand(); }, 50); stopAudio();
 function loadSettings() {
   try {
     let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (!saved && (saved = JSON.parse(localStorage.getItem(V2_STORAGE_KEY) || 'null')))
+    if (!saved && (saved = JSON.parse(localStorage.getItem(V3_STORAGE_KEY) || 'null')))
+      saved = {...saved, assignments: renameAssignments(saved.assignments), bodyAssignments: renameAssignments(saved.bodyAssignments)};
+    else if (!saved && (saved = JSON.parse(localStorage.getItem(V2_STORAGE_KEY) || 'null')))
       saved = {...saved, assignments: renewAssignments(saved.assignments, DEFAULT_GESTURE_CONFIG.assignments),
         bodyAssignments: renewAssignments(saved.bodyAssignments, DEFAULT_GESTURE_CONFIG.bodyAssignments)};
     const merged = {...DEFAULT_GESTURE_CONFIG, ...saved, assignments: {...DEFAULT_GESTURE_CONFIG.assignments, ...saved?.assignments},
@@ -235,8 +229,9 @@ function loadSettings() {
       delete merged.bodyLevel;
       for (const key of ['levelWeight', 'intenseThreshold', 'quietThreshold']) merged[key] = DEFAULT_GESTURE_CONFIG[key];
     }
-    // The cutting line's first default (4 per second, a few hours on 2026-12-18) moves to the new one (7: 8ths at 200 BPM).
-    if (saved?.cuttingBodyRate === 4) merged.cuttingBodyRate = DEFAULT_GESTURE_CONFIG.cuttingBodyRate;
+    // The cutting line's earlier defaults (4 per second for a few hours on 2026-12-18, then 7 until 2026-12-21, which
+    // real cutting hardly reached) move to the current one (4).
+    if (saved?.cuttingBodyRate === 4 || saved?.cuttingBodyRate === 7) merged.cuttingBodyRate = DEFAULT_GESTURE_CONFIG.cuttingBodyRate;
     if (saved && validateGestureConfig(merged)) return merged;
   } catch {}
   return defaultSettings();
@@ -305,7 +300,7 @@ function finishNoiseProbe() {
   const startDb = clamp(Math.max(settings.startDb, gateDb + 10), gateDb, fullDb);
   if (applySettings({...settings, gateDb, startDb, fullDb}, `ノイズ ${floor.toFixed(1)} dBFS → 無音判定を ${gateDb} dBFS、送信開始を ${startDb} dBFS にしました。`)) fillTuning();
 }
-// 強く弾いた音 by hand (02's つまみ, also on the judgement map): kept at or above 送信開始 and 無音判定 + 6 dB.
+// 強く弾いた音 by hand (01's つまみ, also on the judgement map): kept at or above 送信開始 and 無音判定 + 6 dB.
 const dbText = db => `${db < 0 ? '−' : ''}${Math.abs(db)} dBFS`;
 function fillFullKnob() { $('fullKnob').value = String(settings.fullDb); $('fullKnobValue').textContent = dbText(settings.fullDb); }
 function setFullDb(db, note) {
@@ -334,11 +329,13 @@ function finishFullProbe() {
   if (applySettings({...settings, fullDb: result.fullDb, startDb}, `思い切り弾いた音の大きさ ${result.loudDb.toFixed(1)} dBFS → 強く弾いた音を ${result.fullDb} dBFS にしました（それまで ${before}）。この強さで弾くと演奏の強さ約100％です。`)) fillTuning();
 }
 
+// The commands, grouped by set (Hype / HypeUp / Chill ...). Short group labels: a select is as wide as its longest one.
+const commandOptions = COMMAND_SETS.map(set => `<optgroup label="${set.prefix}">${COMMAND_LETTERS.filter(id => commandSet(id) === set).map(id => `<option>${id}</option>`).join('')}</optgroup>`).join('');
 $('gestureRows').replaceChildren(...GESTURES.map(g => {
   const row = document.createElement('tr');
   row.innerHTML = `<th scope="row"><i style="background:${g.color}"></i>${g.name}<small>${g.hint}</small></th>
-    <td><select id="assign-${g.id}" aria-label="${g.name}に割り当てるコマンド">${COMMAND_LETTERS.map(l => `<option>${l}</option>`).join('')}</select></td>
-    <td><select id="assign-body-${g.id}" aria-label="${g.name}（盛り上がり・ボディ揺らし）に割り当てるコマンド">${COMMAND_LETTERS.map(l => `<option>${l}</option>`).join('')}</select></td>`;
+    <td><select id="assign-${g.id}" aria-label="${g.name}に割り当てるコマンド">${commandOptions}</select></td>
+    <td><select id="assign-body-${g.id}" aria-label="${g.name}（盛り上がり・ボディ揺らし）に割り当てるコマンド">${commandOptions}</select></td>`;
   const [normal, body] = row.querySelectorAll('select');
   normal.onchange = e => { if (applySettings({...settings, assignments: {...settings.assignments, [g.id]: e.target.value}}, `${g.name} → コマンド ${e.target.value}`)) renderJudged(); };
   body.onchange = e => applySettings({...settings, bodyAssignments: {...settings.bodyAssignments, [g.id]: e.target.value}}, `${g.name}（盛り上がり）→ コマンド ${e.target.value}`);
@@ -358,10 +355,13 @@ function renderGroupNote(groups) {
   renderJudged();
   for (const g of GESTURES) $(`assign-${g.id}`).closest('tr').classList.toggle('grouped', groups.on && !!groupOf(g.id));
   $('groupNote').hidden = !groups.on;
+  // A pool by command set and count (Hype 9個), not every name: they would fill the panel.
+  const count = pool => COMMAND_SETS.map(s => [s.prefix, pool.filter(id => commandSet(id) === s).length])
+    .filter(([, n]) => n).map(([prefix, n]) => `${prefix} ${n}個`).join('・');
   $('groupNote').textContent = groups.on ? `05 で「3つに分けてランダムに動かす」がオンです。${MOTION_GROUPS.map(group => {
     const {normal, body} = groups.pools[group.id];
-    return `${group.name}${group.styles.length > 1 ? '（1・2）' : ''}は ${normal.join(' ') || '（なし：この表のコマンド）'}${body.length ? `／盛り上がり ${body.join(' ')}` : ''}`;
-  }).join('、')} からランダムに送ります。この表の${MOTION_GROUPS.map(g => g.name).join('・')}のコマンドは、オフにしたときに使います。` : '';
+    return `${group.name}${group.styles.length > 1 ? '（1・2）' : ''}は ${count(normal) || '（なし：この表のコマンド）'}${body.length ? `／盛り上がり ${count(body)}` : ''}`;
+  }).join('、')} の動きからランダムに送ります（どの動きかは 05 で見られます）。この表の${MOTION_GROUPS.map(g => g.name).join('・')}のコマンドは、オフにしたときに使います。` : '';
 }
 renderGroupNote(robot.groups());
 robot.onGroups(renderGroupNote);
@@ -376,7 +376,7 @@ function onFeature(data) {
   // assigned is the style's own command.
   decision.assigned = decision.command;
   decision.command = robot.motionFor(decision.state, decision.body, decision.command);
-  chord.feed(data, decision.state === SILENCE.id);
+  chord.feed(data, decision.state === SILENCE.id, session?.mode);
   history.push({time: data.time, state: decision.state, command: decision.command, db: data.db, intense: decision.scores.intense, cutting: decision.scores.cutting, onset: data.onset});
   while (history.length && history[0].time < data.time - LIVE_SECONDS - 1) history.shift();
   if (decision.changed) {
@@ -420,7 +420,8 @@ function reasonText(d) {
 function showCurrent(prefix, state, command, body = false) {
   const box = $(prefix === 'take' ? 'takeCurrent' : 'current');
   box.dataset.state = state; box.style.setProperty('--state', STYLE[state].color);
-  $(prefix === 'take' ? 'takeLetter' : 'commandLetter').textContent = command;
+  const letter = $(prefix === 'take' ? 'takeLetter' : 'commandLetter');
+  letter.textContent = command; letter.dataset.long = String(command.length > 4); // a command name (Hype_03) needs a smaller size
   $(prefix === 'take' ? 'takeName' : 'commandName').textContent = STYLE[state].name + (body ? '＋ボディ揺らし' : '');
 }
 function renderCommand() {
@@ -435,7 +436,12 @@ function renderCommand() {
 
 // Sending to the robot has its own clock: page timers (the 50 ms screen update above) slow down to
 // once a second while the page is hidden, which would delay commands and trip the Arduino watchdog.
-function sendGuitarCommand() { if (session?.ready) robot.fromGuitar(isFresh() ? decision?.command ?? 'STOP' : 'STOP'); }
+// silent: no sound (03's silence, or no frames): the robot shakes its head now and then (robot-ui.js idle).
+function sendGuitarCommand() {
+  if (!session?.ready) return;
+  const fresh = isFresh();
+  robot.fromGuitar(fresh ? decision?.command ?? 'STOP' : 'STOP', {silent: !fresh || !decision || decision.state === SILENCE.id});
+}
 every(50, sendGuitarCommand);
 
 // ---------- shared timeline drawing ----------
@@ -507,7 +513,9 @@ async function runTake(samples, sampleRate, name, url) {
     const {seconds, bodySeconds, switches, onsets} = result.summary;
     $('takeSummary').replaceChildren(...[...GESTURES, SILENCE].map(g => {
       const tr = document.createElement('tr');
-      const letters = g.id === SILENCE.id ? SILENCE.command : `${result.config.assignments[g.id]}/${result.config.bodyAssignments[g.id]}`;
+      // The command, then the built-up one when it differs (names are long: one per line).
+      const [own, built] = g.id === SILENCE.id ? [SILENCE.command, SILENCE.command] : [result.config.assignments[g.id], result.config.bodyAssignments[g.id]];
+      const letters = own === built ? own : `${own}<br><small>盛り上がり ${built}</small>`;
       const body = g.id !== SILENCE.id && bodySeconds[g.id] > 0 ? `<small>うち揺らし ${bodySeconds[g.id].toFixed(1)} 秒</small>` : '';
       tr.innerHTML = `<td><b style="color:${g.color}">${letters}</b></td><td>${g.name}${body}</td><td>${seconds[g.id].toFixed(1)}</td><td>${Math.round(seconds[g.id] / result.duration * 100)}%</td>`;
       return tr;
@@ -574,49 +582,84 @@ $('takeTimeline').onclick = event => {
 };
 window.addEventListener('resize', () => renderTake());
 
-// Top navigation: a pill of sections. The glide rests on the section in view and follows the pointer.
-const navLinks = [...document.querySelectorAll('.topnav a')];
-const nav = $('topnav'), glide = nav.querySelector('.glide');
-let navCurrent = navLinks[0], navHover = null, glideAt = null, glideTimer = 0;
-const placeGlide = () => {
-  const a = navHover || navCurrent;
-  for (const link of navLinks) link.classList.toggle('on', link === a);
+// 録音 / 演奏を通して確認: two tabs of one card (04). The tab open is kept between visits.
+const TAKE_TAB_KEY = 'z7-take-tab';
+const takeTabs = [...$('takeTabs').querySelectorAll('[role=tab]')];
+function openTakeTab(tab, focus = false) {
+  for (const t of takeTabs) {
+    const on = t === tab;
+    t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
+    $(t.getAttribute('aria-controls')).hidden = !on;
+  }
+  if (focus) tab.focus();
+  try { localStorage.setItem(TAKE_TAB_KEY, tab.dataset.tab); } catch {}
+  renderTake(); // the timeline had no size while hidden
+}
+for (const t of takeTabs) {
+  t.addEventListener('click', () => openTakeTab(t));
+  t.addEventListener('keydown', e => {
+    const i = takeTabs.indexOf(t), next = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: takeTabs.length - 1}[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    openTakeTab(takeTabs[(next + takeTabs.length) % takeTabs.length], true);
+  });
+}
+openTakeTab(takeTabs.find(t => t.dataset.tab === (() => { try { return localStorage.getItem(TAKE_TAB_KEY); } catch { return null; } })()) ?? takeTabs[0]);
+
+// ---------- the two modes: 通常演奏 (03 judges the playing style) and コード入力 (06 judges the chord) ----------
+// The mode on screen is the mode that moves the robot: コード入力 is robot-ui.js's play mode 'chord', switched here,
+// from the 「コードで遊ぶ」 tab or by a practice game (each switch lands in onPlayMode). Each page load starts in 通常演奏,
+// as chord mode did before (it sends to a connected robot without the 03 link).
+const modeButtons = [...document.querySelectorAll('button[data-mode]')];
+const nav = $('modeSwitch'), glide = nav.querySelector('.glide'), navButtons = [...nav.querySelectorAll('button')];
+let navHover = null, glideAt = null, glideTimer = 0;
+const MODE_NOTE = {
+  play: '通常演奏モード：03 で奏法を判定し、「この判定を Arduino へ送る」がオンならその動きを送ります。',
+  chord: 'コード入力モード：06 でコードを判定し、接続中のラジコンへコードごとの動きを送ります（03 の判定は送りません）。'
+};
+function showMode(mode) {
+  document.body.dataset.mode = mode;
+  for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  $('panelPlay').hidden = mode !== 'play';
+  $('panelChord').hidden = mode !== 'chord';
+  $('modeNote').textContent = MODE_NOTE[mode];
+  placeGlide();
+  // Charts drawn while hidden have no size: draw them again now they show.
+  renderTake();
+}
+for (const b of modeButtons) b.addEventListener('click', () => robot.setPlayMode('chord', b.dataset.mode === 'chord'));
+robot.onPlayMode(mode => showMode(mode === 'chord' ? 'chord' : 'play'));
+// The glide: a drop of glass that rests on the mode on, follows the pointer and stretches while it moves.
+function placeGlide() {
+  const a = navHover || navButtons.find(b => b.getAttribute('aria-pressed') === 'true') || navButtons[0];
+  for (const b of navButtons) b.classList.toggle('on', b === a);
   glide.style.width = `${a.offsetWidth}px`;
   glide.style.setProperty('--x', `${a.offsetLeft}px`);
-  // Liquid: the drop swells while it slides to another section, then settles.
   if (glideAt && glideAt !== a && nav.classList.contains('ready')) {
     nav.classList.add('moving');
     clearTimeout(glideTimer);
     glideTimer = setTimeout(() => nav.classList.remove('moving'), 260);
   }
   glideAt = a;
-};
-const setNavCurrent = a => {
-  navCurrent = a;
-  for (const link of navLinks) link.setAttribute('aria-current', String(link === a));
-  placeGlide();
-  // On a narrow screen the pill scrolls sideways: keep the current section in sight.
-  const left = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
-  nav.scrollTo({left, behavior: 'smooth'});
-};
-const navSpy = new IntersectionObserver(entries => {
-  for (const e of entries) if (e.isIntersecting) {
-    const a = navLinks.find(link => link.getAttribute('href') === `#${e.target.id}`);
-    if (a) setNavCurrent(a);
-  }
-}, {rootMargin: '-40% 0px -55% 0px'});
-for (const a of navLinks) {
-  const target = document.querySelector(a.getAttribute('href'));
-  if (target) navSpy.observe(target);
-  a.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { navHover = a; placeGlide(); } });
-  a.addEventListener('focus', () => { navHover = a; placeGlide(); });
-  a.addEventListener('blur', () => { navHover = null; placeGlide(); });
-  a.addEventListener('click', () => { navHover = null; setNavCurrent(a); });
+}
+for (const b of navButtons) {
+  b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { navHover = b; placeGlide(); } });
+  b.addEventListener('focus', () => { navHover = b; placeGlide(); });
+  b.addEventListener('blur', () => { navHover = null; placeGlide(); });
+  // The bar's buttons also take the page to the mode's sections (they are below 01), even when that mode is on already.
+  // Listened after the switch above, so the panel shows by then.
+  b.addEventListener('click', () => { navHover = null; scrollToMode(b.dataset.mode); });
+}
+function scrollToMode(mode) {
+  const panel = $(mode === 'chord' ? 'panelChord' : 'panelPlay');
+  if (panel.hidden) return; // the switch was refused
+  const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  panel.scrollIntoView({behavior: smooth ? 'smooth' : 'auto', block: 'start'});
 }
 nav.addEventListener('pointerleave', () => { navHover = null; placeGlide(); });
 window.addEventListener('resize', placeGlide);
 document.fonts?.ready.then(placeGlide);
-setNavCurrent(navCurrent);
+showMode('play');
 requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.add('ready')));
 
 // Cards with a fold button can be collapsed to their heading; the choice is kept between visits.

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FeatureExtractor, chroma, chromaSize} from '../analysis.js';
-import {CHORD_TYPES, ChordClassifier, DEFAULT_CHORD_CONFIG, chordName, copyChordConfig, matchChord, renewChordCommands, upgradeChordConfig, validateChordConfig} from '../chord.js';
+import {CHORD_TYPES, ChordClassifier, DEFAULT_CHORD_CONFIG, chordName, copyChordConfig, matchChord, renameChordCommands, renewChordCommands, upgradeChordConfig, validateChordConfig} from '../chord.js';
+import {renamedCommand} from '../motion.js';
 import {CHORD_SECONDS, makeChordDemo, pluck, strum, voicing} from '../chord-demo.js';
 
 const GATE_DB = -55;
@@ -9,7 +10,7 @@ const GATE_DB = -55;
 // move when the defaults are set to a player's own list.
 const CONFIG = Object.freeze({...copyChordConfig(DEFAULT_CHORD_CONFIG), types: CHORD_TYPES.map(t => t.id), chords: [
   [0, 'maj', 'X'], [7, 'maj', 'Q'], [2, 'maj', 'U'], [9, 'maj', 'C'], [4, 'maj', 'D'], [9, 'min', 'A'], [4, 'min', 'Y'], [2, 'min', 'W'],
-  [5, 'M7', 'P'], [9, 'sus4', 'M'], [2, 'sus4', 'N'], [11, 'dim', 'R']].map(([root, type, command]) => ({root, type, command}))});
+  [5, 'M7', 'P'], [9, 'sus4', 'M'], [2, 'sus4', 'N'], [11, 'dim', 'R']].map(([root, type, letter]) => ({root, type, command: renamedCommand(letter)}))});
 // Standard tuning, low E to high E. A shape: one character per string, low E first ('x' = not played, a-f = frets 10-15).
 const OPEN = [40, 45, 50, 55, 59, 64];
 const shape = s => [...s].map((f, i) => f === 'x' ? null : OPEN[i] + parseInt(f, 16)).filter(v => v !== null);
@@ -52,17 +53,20 @@ test('the default setup is valid, and broken setups are refused', () => {
   assert(validateChordConfig(c));
   assert(!validateChordConfig({...c, types: []}), 'at least one chord type');
   assert(!validateChordConfig({...c, types: ['maj', 'maj']}));
-  assert(!validateChordConfig({...c, chords: [...c.chords, {...c.chords[0], command: 'A'}]}), 'a chord listed twice');
-  assert(!validateChordConfig({...c, chords: [{root: 12, type: 'maj', command: 'A'}]}));
-  assert(!validateChordConfig({...c, chords: [{root: 0, type: 'add9', command: 'A'}]}));
+  assert(!validateChordConfig({...c, chords: [...c.chords, {...c.chords[0], command: 'Chill_01'}]}), 'a chord listed twice');
+  assert(!validateChordConfig({...c, chords: [{root: 12, type: 'maj', command: 'Chill_01'}]}));
+  assert(!validateChordConfig({...c, chords: [{root: 0, type: 'add9', command: 'Chill_01'}]}));
   assert(!validateChordConfig({...c, other: 'a'}));
+  assert(!validateChordConfig({...c, other: 'A'}), 'a letter (until 2026-12-21) is no command any more');
   assert(!validateChordConfig({...c, minScore: 1.5}));
   // the default since 2026-12-21: the list set up in the browser, without M7, sus4 and dim
-  assert.deepEqual(DEFAULT_CHORD_CONFIG.chords.map(k => `${chordName(k.root, k.type)} ${k.command}`), ['C A', 'G C', 'D U', 'A C', 'F STOP', 'Am A', 'Em Y', 'Dm W', 'E7 STOP', 'Am7 STOP', 'Gm7 D', 'C7 STOP']);
+  assert.deepEqual(DEFAULT_CHORD_CONFIG.chords.map(k => `${chordName(k.root, k.type)} ${k.command}`), ['C ChillUp_01', 'G Hype_01', 'D Groove_03', 'A Hype_01', 'F STOP', 'Am ChillUp_01', 'Em Chill_08', 'Dm Hype_06', 'E7 STOP', 'Am7 STOP', 'Gm7 HypeUp_01', 'C7 STOP']);
   assert.deepEqual([...DEFAULT_CHORD_CONFIG.types], ['maj', 'min', '7', 'm7', '5']);
   // a setup saved before M7, sus4 and dim (the first 8 chords of the old default) gets the current default; a changed
   // one is kept as it is
-  const before = {...c, types: ['maj', 'min', '7', 'm7', '5'], chords: c.chords.slice(0, 8)};
+  // (saved with letters: chord-ui.js upgrades, then renews and renames the commands)
+  const letters = ['X', 'Q', 'U', 'C', 'D', 'A', 'Y', 'W'];
+  const before = {...c, types: ['maj', 'min', '7', 'm7', '5'], chords: c.chords.slice(0, 8).map((k, i) => ({...k, command: letters[i]}))};
   assert.deepEqual(upgradeChordConfig(before), copyChordConfig(DEFAULT_CHORD_CONFIG));
   const changed = {...before, chords: before.chords.map((k, i) => i ? k : {...k, command: 'A'})};
   assert.equal(upgradeChordConfig(changed), changed);
@@ -74,7 +78,13 @@ test('the default setup is valid, and broken setups are refused', () => {
   const renewed = renewChordCommands(old);
   assert.deepEqual(renewed.chords.map(k => k.command), ['A', 'C', DEFAULT_CHORD_CONFIG.chords[0].command, 'STOP']);
   assert.equal(renewed.other, 'B'); assert.equal(renewed.none, 'STOP');
-  assert(validateChordConfig(renewed));
+  // A setup saved with letters (until 2026-12-21): each letter becomes its name now (the same motion).
+  const renamed = renameChordCommands({...c, chords: [{root: 0, type: 'maj', command: 'J'}, {root: 7, type: 'maj', command: 'C'},
+    {root: 9, type: 'min', command: 'STOP'}, {root: 2, type: 'maj', command: 'Hype_02'}, {root: 4, type: 'maj', command: '?'}], other: 'B', none: 'STOP'});
+  assert.deepEqual(renamed.chords.map(k => k.command), ['Hype_03', 'Hype_01', 'STOP', 'Hype_02', 'STOP']);
+  assert.equal(renamed.other, 'Chill_01'); assert.equal(renamed.none, 'STOP');
+  assert(validateChordConfig(renamed));
+  assert(validateChordConfig(renameChordCommands(renewed)));
 });
 
 test('chroma: a long window of the latest samples, peaks placed on their notes', () => {
@@ -132,9 +142,9 @@ test('a single-note melody is no chord: it sends the no-chord command, never a c
   for (const harmonics of Object.values(TIMBRES)) {
     const samples = new Float32Array(rate * 5);
     [40, 45, 48, 50, 52, 55, 57, 59, 62, 64, 67, 69].forEach((m, i) => pluck(samples, rate, i * .4, m, {seconds: .45, harmonics}));
-    const r = listen(samples, rate, {...copyChordConfig(CONFIG), none: 'T'});
+    const r = listen(samples, rate, {...copyChordConfig(CONFIG), none: 'Chill_07'});
     assert.deepEqual(r.filter(x => x.chord).map(x => label(x.chord)), []);
-    assert(r.some(x => x.command === 'T'), 'sound without a chord sends the none command');
+    assert(r.some(x => x.command === 'Chill_07'), 'sound without a chord sends the none command');
   }
 });
 
@@ -162,21 +172,21 @@ test('the 06 demo: every chord of the list is recognized in order and sends its 
   assert.deepEqual(voicing(9, 'min'), [45, 52, 57, 60, 64, 69]);
   assert.deepEqual(voicing(4, '5'), [40, 47, 52]);
   // and the added types, strummed by the demo, read as themselves
-  const added = [{root: 5, type: 'M7', command: 'A'}, {root: 2, type: 'sus4', command: 'C'}, {root: 11, type: 'dim', command: 'K'}];
+  const added = [{root: 5, type: 'M7', command: 'Chill_01'}, {root: 2, type: 'sus4', command: 'Groove_03'}, {root: 11, type: 'dim', command: 'Chill_11'}];
   const demo = makeChordDemo(rate, added), heard = listen(demo.samples, rate);
   for (const step of demo.steps) assert.equal(label(at(heard, step.at + CHORD_SECONDS - .1).chord), chordName(step.root, step.type));
 });
 
 test('commands: a listed chord sends its own, an unlisted chord `other`, silence STOP at once', () => {
-  const rate = 48000, config = {...copyChordConfig(CONFIG), other: 'P'};
+  const rate = 48000, config = {...copyChordConfig(CONFIG), other: 'Chill_05'};
   const samples = new Float32Array(rate * 4);
-  strum(samples, rate, .05, shape(CHORDS.Am[0]), {until: 1.5, gain: .1});   // listed: A
+  strum(samples, rate, .05, shape(CHORDS.Am[0]), {until: 1.5, gain: .1});   // listed: ChillUp_01
   strum(samples, rate, 2, shape(CHORDS.B7[0]), {until: 3.5, gain: .1});     // not listed: other
   const r = listen(samples, rate, config);
-  assert.equal(at(r, 1).command, 'A');
+  assert.equal(at(r, 1).command, 'ChillUp_01');
   assert.equal(at(r, 1.7).command, 'STOP', 'silence between the chords');
   assert.equal(at(r, 1.7).chord, null);
-  assert.equal(at(r, 3).command, 'P');
+  assert.equal(at(r, 3).command, 'Chill_05');
   assert.equal(label(at(r, 3).chord), 'B7');
 });
 
@@ -197,7 +207,7 @@ test('a chord change needs `hold` seconds: a short glimpse of another chord does
   feed(G, .1); assert.equal(label(r.chord), 'C', 'G for 0.1 s is not enough');
   assert.equal(label(r.candidate), 'G');
   feed(C, .1); feed(G, .3); assert.equal(label(r.chord), 'G');
-  assert.equal(r.command, 'Q', 'G sends Q (とことこ行ったり来たり)');
+  assert.equal(r.command, 'GrooveUp_01', 'G sends GrooveUp_01 (とことこ行ったり来たり)');
   // no chord for longer than releaseHold ends it
   feed(null, .3); assert.equal(label(r.chord), 'G');
   feed(null, .5); assert.equal(r.chord, null); assert.equal(r.command, 'STOP');

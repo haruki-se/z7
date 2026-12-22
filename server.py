@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 from protocol import WATCHDOG_SECONDS
 
 ROOT = Path(__file__).resolve().parent
-ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css"), "/app.js": ("app.js", "text/javascript"), "/analysis.js": ("analysis.js", "text/javascript"), "/feature-worklet.js": ("feature-worklet.js", "text/javascript"), "/judge-map.html": ("judge-map.html", "text/html; charset=utf-8")}
-ASSETS.update({f"/{name}": (name, "text/javascript") for name in ("comparison.js", "comparison-ui.js", "comparison-worker.js", "recording.js", "gestures.js", "take.js", "motion.js", "robot-ui.js", "motion-groups.js", "clock.js", "clock-worker.js", "judge-map.js", "judge-map-view.js", "chord.js", "chord-ui.js", "chord-demo.js", "chord-shapes.js", "chord-game.js", "chord-game-ui.js", "diagram.js")})
+ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css"), "/app.js": ("app.js", "text/javascript"), "/analysis.js": ("analysis.js", "text/javascript"), "/feature-worklet.js": ("feature-worklet.js", "text/javascript"), "/judge-map.html": ("judge-map.html", "text/html; charset=utf-8"), "/chord-play.html": ("chord-play.html", "text/html; charset=utf-8")}
+ASSETS.update({f"/{name}": (name, "text/javascript") for name in ("comparison.js", "comparison-ui.js", "comparison-worker.js", "recording.js", "gestures.js", "take.js", "motion.js", "robot-ui.js", "motion-groups.js", "clock.js", "clock-worker.js", "judge-map.js", "judge-map-view.js", "chord.js", "chord-ui.js", "chord-demo.js", "chord-shapes.js", "chord-game.js", "chord-game-ui.js", "chord-play.js", "diagram.js")})
 
 
 class Bridge:

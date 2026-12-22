@@ -1,27 +1,50 @@
 // 動作コード (per-command servo script) -> validated program -> serial line for firmware/servo_runner and
-// firmware/axle_ver2 (version 7 and later; it also keeps them: DEF <letter> ... once, then RUN <letter>).
+// firmware/axle_ver2 (version 7 and later; it also keeps them: DEF <command> ... once, then RUN <command>).
 // The same program also drives the in-browser simulator (MotionPlayer) with the firmware's semantics.
 //
 // Syntax (one instruction per line, '#' starts a comment; Japanese or English keywords):
 //   角度 <サーボ> <角度0-180> [ミリ秒]   / angle ...   angle servo(s) -> target, ramped over ms (does not wait)
 //   車輪 <サーボ> <速度-100〜100>        / wheel ...   continuous servo(s) speed, + = forward
 //   待つ <ミリ秒>                         / wait ...
-//   モード <キー>                         / mode ...    hand the command to a mode built into the sketch
+//   ボディ <角度> [ミリ秒]                / body ...    the body-swing servo -> angle (BODY.minus〜BODY.plus), ramped over
+//                                                       ms (does not wait). axle_ver2 version 12; not with 揺らし.
+//   モード <キー> [速さ%]                 / mode ...    hand the command to a mode built into the sketch
 //                                                       (firmware/axle_ver2: b w s z k j v h, ab aw ... = the same
 //                                                       with the body-swing servo, a = the body swing alone).
-//                                                       Must be the only instruction.
+//                                                       Must be the only instruction. 速さ: 25-300, 100 = as the
+//                                                       sketch has it, 150 = 1.5 times as fast (axle_ver2 11).
 // <サーボ> = 1-4, a list like 1,4, or 全部/all.  Servo 1 左前, 2 右前, 3 左後, 4 右後.
 
-export const SERVO_COUNT = 4, MAX_OPS = 24, MAX_LINE = 220, MIN_LOOP_WAIT = 50;
-// Default motions: see DEFAULT_PROGRAMS (which playing style sends which is in gestures.js).
-export const COMMAND_IDS = Object.freeze([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
+export const SERVO_COUNT = 4, MAX_OPS = 24, MAX_LINE = 300, MIN_LOOP_WAIT = 50;
+export const TEMPO_MIN = 25, TEMPO_MAX = 300;
+// Commands (since 2026-12-21): named by the playing style they are made for and a number. Hype = 激しい演奏,
+// Chill = 落ち着いた演奏, Groove = カッティング; ...Up = the same style built up (盛り上がり: they all swing the body).
+// Until then they were the letters A-Z (LETTERS, renamedCommand). Default motions: DEFAULT_PROGRAMS (which playing style
+// sends which: gestures.js and motion-groups.js).
+export const COMMAND_SETS = Object.freeze([
+  Object.freeze({id: 'hype', prefix: 'Hype', group: 'intense', kind: 'normal', name: '激しい演奏'}),
+  Object.freeze({id: 'hypeUp', prefix: 'HypeUp', group: 'intense', kind: 'body', name: '激しい演奏の盛り上がり'}),
+  Object.freeze({id: 'chill', prefix: 'Chill', group: 'calm', kind: 'normal', name: '落ち着いた演奏'}),
+  Object.freeze({id: 'chillUp', prefix: 'ChillUp', group: 'calm', kind: 'body', name: '落ち着いた演奏の盛り上がり'}),
+  Object.freeze({id: 'groove', prefix: 'Groove', group: 'cutting', kind: 'normal', name: 'カッティング'}),
+  Object.freeze({id: 'grooveUp', prefix: 'GrooveUp', group: 'cutting', kind: 'body', name: 'カッティングの盛り上がり'}),
+  // Not for a playing style: the 06 practice game's reactions (chord-game.js). short: its label in small boxes.
+  Object.freeze({id: 'game', prefix: 'Game', group: null, kind: 'game', name: 'コードで遊ぶ（ゲームの反応）', short: 'Gm'}),
+  // Not for a playing style either: played now and then while the input is silent (robot-ui.js idle), to look like a cat.
+  Object.freeze({id: 'idle', prefix: 'Idle', group: null, kind: 'idle', name: '入力がないとき（ときどき）', short: 'Id'})
+]);
+const pad = n => String(n).padStart(2, '0');
+export const commandId = (set, number) => `${COMMAND_SETS.find(s => s.id === set).prefix}_${pad(number)}`;
+// The letters the motions had until 2026-12-21.
+export const LETTERS = Object.freeze([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
 export const SERVO_NAMES = ['左前', '右前', '左後', '右後'];
 const KEYWORDS = {
   angle: 'angle', '角度': 'angle', a: 'angle',
   wheel: 'wheel', '車輪': 'wheel', w: 'wheel',
   wait: 'wait', '待つ': 'wait', '待機': 'wait', d: 'wait',
   mode: 'mode', 'モード': 'mode', m: 'mode',
-  swing: 'swing', '揺らし': 'swing', 'ボディ揺らし': 'swing'
+  swing: 'swing', '揺らし': 'swing', 'ボディ揺らし': 'swing',
+  body: 'body', 'ボディ': 'body'
 };
 // Modes of firmware/axle_ver2 (same keys as its keyboard operation). To add one, add it here and in the sketch.
 // preview: an approximation in 動作コード for the simulator only (angles from the sketch's settings, servo order 左前/右前/左後/右後).
@@ -66,10 +89,12 @@ export const BODY_DRIVE = Object.freeze({interval: 350, move: 300});
 // mode k from version 3, mode j and commands I-Z from version 4, mode v from version 5, mode h from version 6,
 // 角度 / 車輪 / 待つ from version 7 (opsFrom), which it also keeps per letter (storeFrom: DEF once, then a short RUN),
 // the manual drive "DRIVE <forward> <turn>" (WASD in 05) from version 8 (driveFrom), mode a (body swing alone) from 9,
-// 揺らし in 動作コード (the token S: the body swings while the program runs) from 10 (bodyOpsFrom).
+// 揺らし in 動作コード (the token S: the body swings while the program runs) from 10 (bodyOpsFrom), commands by name
+// (Hype_01 ..., up to 96 kept) and the speed of a mode (M<key>:<percent>) from 11 (namesFrom). servo_runner takes names
+// from version 2.
 export const FIRMWARE = Object.freeze({
-  servo_runner: Object.freeze({modes: false, ops: true, bodyOps: false}),
-  axle_ver2: Object.freeze({modes: true, ops: false, opsFrom: 7, storeFrom: 7, driveFrom: 8, bodyFrom: 2, bodyOpsFrom: 10, modeFrom: Object.freeze({k: 3, j: 4, v: 5, h: 6, a: 9}), lettersAfterHFrom: 4})
+  servo_runner: Object.freeze({modes: false, ops: true, bodyOps: false, namesFrom: 2}),
+  axle_ver2: Object.freeze({modes: true, ops: false, opsFrom: 7, storeFrom: 7, driveFrom: 8, bodyFrom: 2, bodyOpsFrom: 10, bodyAngleFrom: 12, modeFrom: Object.freeze({k: 3, j: 4, v: 5, h: 6, a: 9}), namesFrom: 11})
 });
 // Whether this sketch (name and version from READY) keeps 動作コード sent with DEF, so RUN <letter> alone starts it.
 export const canDrive = (firmware, version) => !!FIRMWARE[firmware]?.driveFrom && Number(version) >= FIRMWARE[firmware].driveFrom;
@@ -82,7 +107,7 @@ export function driveLine(keys, speed, turnShare = .7) {
 }
 export const storesPrograms = (firmware, version) => !!FIRMWARE[firmware]?.storeFrom && Number(version) >= FIRMWARE[firmware].storeFrom;
 // Why the connected sketch cannot run this program, or null. Unknown sketches and broken programs are not judged here.
-// command: the letter it is sent as (letters after H need lettersAfterHFrom); omit to check the program only.
+// command: the name it is sent as (names need namesFrom); omit to check the program only.
 export function firmwareProblem(program, firmware, version = null, command = null) {
   const can = FIRMWARE[firmware];
   if (!can || program.errors.length) return null;
@@ -91,6 +116,10 @@ export function firmwareProblem(program, firmware, version = null, command = nul
     return can.opsFrom
       ? `この ${firmware}（版 ${version ?? '不明'}）は角度・車輪・待つの動作コードに対応していません。python firmware/check_sketch.py --upload で書き込み直してください`
       : `${firmware} が実行できるのは「モード ${Object.keys(MODES).join(' / ')}」の1行だけです`;
+  if (program.ops.some(o => o.type === 'body') && !(can.bodyAngleFrom && Number(version) >= can.bodyAngleFrom))
+    return can.bodyAngleFrom
+      ? `この ${firmware}（版 ${version ?? '不明'}）は動作コードの「ボディ」に対応していません。python firmware/check_sketch.py --upload で書き込み直してください`
+      : `${firmware} はボディを動かせません（「ボディ」の行を消してください）`;
   if (program.body && !(can.bodyOpsFrom && Number(version) >= can.bodyOpsFrom))
     return can.bodyOpsFrom
       ? `この ${firmware}（版 ${version ?? '不明'}）は動作コードの「揺らし」に対応していません。python firmware/check_sketch.py --upload で書き込み直してください`
@@ -100,8 +129,8 @@ export function firmwareProblem(program, firmware, version = null, command = nul
   const key = program.mode && (MODES[program.mode].base ?? program.mode), need = key && can.modeFrom?.[key];
   if (need && !(Number(version) >= need))
     return `この ${firmware}（版 ${version ?? '不明'}）はモード ${key} に対応していません。python firmware/check_sketch.py --upload で書き込み直してください`;
-  if (command > 'H' && can.lettersAfterHFrom && !(Number(version) >= can.lettersAfterHFrom))
-    return `この ${firmware}（版 ${version ?? '不明'}）はコマンド I〜Z を受け付けません。python firmware/check_sketch.py --upload で書き込み直してください`;
+  if ((command || program.tempo !== 100) && can.namesFrom && !(Number(version) >= can.namesFrom))
+    return `この ${firmware}（版 ${version ?? '不明'}）は名前のコマンド（Hype_01 など）と速さ付きのモードを受け付けません。python firmware/check_sketch.py --upload で書き込み直してください`;
   return null;
 }
 const ALL = new Set(['all', '全部', '全て', 'すべて', '*']);
@@ -117,27 +146,36 @@ const integer = (token, lo, hi) => {
   return Number.isInteger(n) && n >= lo && n <= hi ? n : null;
 };
 
-// Returns {ops, errors, loop, totalWait, mode, body}; ops are per-servo after expansion (what the firmware stores).
+// Returns {ops, errors, loop, totalWait, mode, tempo, body}; ops are per-servo after expansion (what the firmware stores).
+// tempo: the speed of a mode in percent (100 when not given, or for a program without a mode).
 // body: a 揺らし line (no arguments, anywhere): the body swings while the program runs (BODY_DRIVE). Not an op: it
 // goes out as the token S before them and does not count towards MAX_OPS.
 export function parseMotionCode(text, {loop = true} = {}) {
   const ops = [], errors = [];
-  let body = false;
+  let body = false, tempo = 100;
   String(text ?? '').split(/\r?\n/).forEach((raw, index) => {
     const line = raw.replace(/[#＃].*$/, '').replace(/　/g, ' ').trim();
     if (!line) return;
     const [word, ...args] = line.split(/\s+/), kind = KEYWORDS[word.toLowerCase()];
     const fail = message => errors.push({line: index + 1, message});
-    if (!kind) return fail(`「${word}」は使えません（角度 / 車輪 / 待つ / モード / 揺らし）`);
+    if (!kind) return fail(`「${word}」は使えません（角度 / 車輪 / 待つ / ボディ / モード / 揺らし）`);
+    if (kind === 'body') {
+      const deg = integer(args[0], BODY.minus, BODY.plus), ms = args[1] === undefined ? 0 : integer(args[1], 0, 5000);
+      if (args.length > 2 || deg === null || ms === null) return fail(`ボディ <${BODY.minus}〜${BODY.plus}（初期 ${BODY.initial}、大きいほど右）> [0〜5000ミリ秒]`);
+      ops.push({type: 'body', deg, ms});
+      return;
+    }
     if (kind === 'swing') {
       if (args.length) return fail('揺らし は1語だけで書きます（動きの間ずっとボディを揺らす）');
       body = true;
       return;
     }
     if (kind === 'mode') {
-      const key = args.length === 1 ? args[0].toLowerCase() : null;
-      if (!MODES[key]) return fail(`モード <${Object.keys(MODES).join(' / ')}>`);
+      const key = args.length === 1 || args.length === 2 ? args[0].toLowerCase() : null;
+      const speed = args.length === 2 ? integer(args[1].replace(/[%％]$/, ''), TEMPO_MIN, TEMPO_MAX) : 100;
+      if (!MODES[key] || speed === null) return fail(`モード <${Object.keys(MODES).join(' / ')}> [速さ ${TEMPO_MIN}〜${TEMPO_MAX}%]`);
       ops.push({type: 'mode', key});
+      tempo = speed;
       return;
     }
     if (kind === 'wait') {
@@ -161,26 +199,28 @@ export function parseMotionCode(text, {loop = true} = {}) {
   });
   const mode = ops.find(o => o.type === 'mode')?.key ?? null;
   if (mode && ops.length > 1) errors.push({line: 0, message: 'モードは1行だけで、角度・車輪・待つと一緒には使えません'});
+  if (body && ops.some(o => o.type === 'body')) errors.push({line: 0, message: 'ボディ（角度）は 揺らし と一緒には使えません'});
   if (body && mode) errors.push({line: 0, message: '揺らし はモードと一緒には使えません（揺らし付きのモードは ab のように a を付けたキー）'});
   else if (body && !ops.length) errors.push({line: 0, message: 'ボディを揺らすだけなら「モード a」を使ってください'});
   if (ops.length > MAX_OPS) errors.push({line: 0, message: `命令が多すぎます（展開後 ${ops.length} / 最大 ${MAX_OPS}）`});
   const totalWait = ops.filter(o => o.type === 'wait').reduce((sum, o) => sum + o.ms, 0);
   if (loop && !mode && ops.length && totalWait < MIN_LOOP_WAIT) errors.push({line: 0, message: `繰り返す場合は「待つ」を合計${MIN_LOOP_WAIT}ミリ秒以上入れてください`});
-  return {ops, errors, loop, totalWait, mode, body};
+  return {ops, errors, loop, totalWait, mode, tempo: mode ? tempo : 100, body};
 }
 
 const target = servo => servo < 0 ? '*' : String(servo + 1);
-export function opToken(op) {
+export function opToken(op, tempo = 100) {
   if (op.type === 'wait') return `D${op.ms}`;
-  if (op.type === 'mode') return `M${op.key}`;
+  if (op.type === 'mode') return `M${op.key}${tempo !== 100 ? `:${tempo}` : ''}`;
   if (op.type === 'wheel') return `W${target(op.servo)}:${op.speed}`;
+  if (op.type === 'body') return `B${op.deg}${op.ms ? `:${op.ms}` : ''}`;
   return `A${target(op.servo)}:${op.deg}${op.ms ? `:${op.ms}` : ''}`;
 }
-// Serial protocol line (see firmware/servo_runner): RUN <letter> <loop 0|1> <tokens...>
+// Serial protocol line (see firmware/servo_runner): RUN <command> <loop 0|1> <tokens...>
 export function toWire(command, program) {
-  if (!COMMAND_IDS.includes(command)) throw new Error('コマンドは A〜Z です');
+  if (!COMMAND_IDS.includes(command)) throw new Error(`「${command}」はコマンドではありません（${COMMAND_SETS.map(s => `${s.prefix}_01`).join('・')} など）`);
   if (program.errors.length) throw new Error('動作コードにエラーがあります');
-  const line = ['RUN', command, program.loop ? 1 : 0, ...(program.body ? ['S'] : []), ...program.ops.map(opToken)].join(' ');
+  const line = ['RUN', command, program.loop ? 1 : 0, ...(program.body ? ['S'] : []), ...program.ops.map(op => opToken(op, program.tempo))].join(' ');
   if (line.length > MAX_LINE) throw new Error(`送信データが長すぎます（${line.length} / ${MAX_LINE}文字）`);
   return line;
 }
@@ -201,7 +241,8 @@ export function toWire(command, program) {
 //   not measured on the robot (G S: about one turn); change the 待つ of both turns alike to keep it coming back.
 // A command is a motion only: which playing style sends which command is chosen separately (gestures.js assignments /
 // bodyAssignments, motion-groups.js pools, chord.js chords). The first comment, up to '：', is the motion's name in 05.
-export const DEFAULT_PROGRAMS = Object.freeze({
+// Since 2026-12-21 these 26 are commands by name (LETTER_NAMES) among the others of NEW_PROGRAMS.
+export const LETTER_PROGRAMS = Object.freeze({
   A: {loop: true, code: "# 伸び：猫が伸びをするように、ゆっくり前傾・後傾をくり返す＋ボディ揺らし（スケッチの az キー）\nモード az"},
   B: {loop: true, code: "# ボディ揺らしだけ：脚は初期姿勢のまま、ボディだけをゆっくり往復させる（スケッチの a キー）\nモード a"},
   C: {loop: true, code: "# 前へ出て伸び：タイヤで少し前へ出て、前脚を2本とも左右そろえて前へ 60° 伸ばし、下ろして戻る\n車輪 全部 60\n待つ 500\n車輪 全部 0\n角度 1 0 450\n角度 2 120 450\n待つ 950\n角度 1 60 450\n角度 2 60 450\n待つ 450\n車輪 全部 -60\n待つ 500\n車輪 全部 0\n待つ 300"},
@@ -229,9 +270,147 @@ export const DEFAULT_PROGRAMS = Object.freeze({
   Y: {loop: true, code: "# ごろん：寝転がって甘えるように、体を左へ、右へとゆっくり傾けて揺れる\n角度 1 30 900\n角度 3 150 900\n待つ 1300\n角度 1 60 900\n角度 3 120 900\n角度 2 90 900\n角度 4 90 900\n待つ 1300\n角度 2 60 900\n角度 4 120 900\n待つ 600"},
   Z: {loop: true, code: "# 見回り：なわばりを見回るように、左前へ弧を描いて出て立ち止まり、同じ道をバックで戻る。右前へも同じように出て戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 30\n車輪 2,4 60\n待つ 1500\n車輪 全部 0\n待つ 700\n車輪 全部 -30\n車輪 2,4 -60\n待つ 1500\n車輪 全部 0\n待つ 300\n車輪 全部 60\n車輪 2,4 30\n待つ 1500\n車輪 全部 0\n待つ 700\n車輪 全部 -60\n車輪 2,4 -30\n待つ 1500\n車輪 全部 0\n待つ 500"}
 });
+// The motions added on 2026-12-21, per set (COMMAND_SETS): after the old ones of each set. 3 more for each style
+// and 6 more for each style built up. Made like those before: Hype fast and big (full-speed tires, quick legs), Chill
+// slow (leg moves of 1 s and more, tires at 30-35), Groove on a beat (short quick moves, about 150-250 ms); every ...Up
+// swings the body (揺らし or a sketch mode with a). Every drive or turn is undone by the same one reversed, so each comes
+// back to where it started (a pivot turn on one side comes back too: the other side does not move).
+export const NEW_PROGRAMS = Object.freeze({
+  hype: Object.freeze([
+    "# ダッシュ：低く構えて全速で前へ飛び出し、急ブレーキで伸び上がってから、全速で元の場所へ戻る\n角度 1 35 200\n角度 2 85 200\n角度 3 145 200\n角度 4 95 200\n待つ 250\n車輪 全部 100\n待つ 350\n車輪 全部 0\n角度 1 80 150\n角度 2 40 150\n角度 3 100 150\n角度 4 140 150\n待つ 400\n車輪 全部 -100\n待つ 350\n車輪 全部 0\n角度 1 60 200\n角度 2 60 200\n角度 3 120 200\n角度 4 120 200\n待つ 400",
+    "# ジグザグ：右へ、左へと弧を描きながら全速で前へ駆け、同じ道を逆にたどって元の場所へ戻る\n車輪 全部 100\n車輪 2,4 40\n待つ 350\n車輪 全部 100\n車輪 1,3 40\n待つ 350\n車輪 全部 0\n待つ 300\n車輪 全部 -100\n車輪 1,3 -40\n待つ 350\n車輪 全部 -100\n車輪 2,4 -40\n待つ 350\n車輪 全部 0\n待つ 400",
+    "# 後ろ脚キック：前脚で低く踏んばり、両方の後ろ脚で後ろへ素早く3回蹴り上げる\n角度 1 35 200\n角度 2 85 200\n待つ 250\n角度 3 165 120\n角度 4 75 120\n待つ 180\n角度 3 120 120\n角度 4 120 120\n待つ 180\n角度 3 165 120\n角度 4 75 120\n待つ 180\n角度 3 120 120\n角度 4 120 120\n待つ 180\n角度 3 165 120\n角度 4 75 120\n待つ 180\n角度 3 120 120\n角度 4 120 120\n待つ 250\n角度 1 60 250\n角度 2 60 250\n待つ 450"
+  ]),
+  hypeUp: Object.freeze([
+    "# 駆け回る：右へ大きく弧を描いて駆けてはバックで戻り、左へも同じように駆けて戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 90\n車輪 2,4 40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 -90\n車輪 2,4 -40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 90\n車輪 1,3 40\n待つ 900\n車輪 全部 0\n待つ 200\n車輪 全部 -90\n車輪 1,3 -40\n待つ 900\n車輪 全部 0\n待つ 300",
+    "# 跳ねる：低く縮んではぐっと伸び上がるのを、弾むようにくり返す（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n角度 3 145 150\n角度 4 95 150\n待つ 220\n角度 1 80 120\n角度 2 40 120\n角度 3 100 120\n角度 4 140 120\n待つ 260",
+    "# ロデオ：4本の脚を大きく前へ、後ろへと振って、木馬のように体を前後にゆさぶる（ボディを揺らしながら）\n揺らし\n角度 1 20 220\n角度 2 100 220\n角度 3 100 220\n角度 4 140 220\n待つ 300\n角度 1 80 220\n角度 2 40 220\n角度 3 150 220\n角度 4 90 220\n待つ 300",
+    "# ハイタッチ：右後ろの脚で支えて、右前の脚を高く挙げては下ろすのをくり返す（ボディを揺らしながら・スケッチの ah キー）\nモード ah",
+    "# ブレイクダンス：対角の脚を大きく振り回しながら、その場で右へ回り、左へ回って戻る（ボディを揺らしながら）\n揺らし\n車輪 1,3 70\n車輪 2,4 -70\n角度 1 30 200\n角度 4 150 200\n角度 2 30 200\n角度 3 150 200\n待つ 300\n角度 全部 90 200\n待つ 300\n車輪 1,3 -70\n車輪 2,4 70\n角度 1 30 200\n角度 4 150 200\n角度 2 30 200\n角度 3 150 200\n待つ 300\n角度 全部 90 200\n待つ 300\n車輪 全部 0\n待つ 200",
+    "# 暴れ馬：後ろ脚で蹴り上げながら前へ跳ね、もう一度蹴り上げながら後ろへ跳ね戻る（ボディを揺らしながら）\n揺らし\n角度 1 35 150\n角度 2 85 150\n待つ 200\n車輪 全部 80\n角度 3 165 120\n角度 4 75 120\n待つ 250\n車輪 全部 0\n角度 3 120 150\n角度 4 120 150\n待つ 250\n車輪 全部 -80\n角度 3 165 120\n角度 4 75 120\n待つ 250\n車輪 全部 0\n角度 3 120 150\n角度 4 120 150\n待つ 250\n角度 1 60 200\n角度 2 60 200\n待つ 300"
+  ]),
+  chill: Object.freeze([
+    "# あくび：前脚をゆっくり前へ投げ出して腰を高く上げ、大きく伸びをしてから、ゆっくり戻る\n角度 1 25 1400\n角度 2 95 1400\n角度 3 100 1400\n角度 4 140 1400\n待つ 2200\n角度 1 60 1400\n角度 2 60 1400\n角度 3 120 1400\n角度 4 120 1400\n待つ 2000",
+    "# 毛づくろい：左後ろの脚で支えて左前の脚をゆっくり挙げ、なめるように小さく上下させてから下ろす\n角度 3 100 400\n待つ 450\n角度 1 5 900\n待つ 1000\n角度 1 25 600\n待つ 700\n角度 1 5 600\n待つ 700\n角度 1 25 600\n待つ 700\n角度 1 5 600\n待つ 900\n角度 1 60 900\n待つ 900\n角度 3 120 400\n待つ 600",
+    "# 見上げる：後ろを低くして前脚で体の前をゆっくり持ち上げ、上を見上げるようにしばらく止まり、ゆっくり戻る\n角度 3 145 1200\n角度 4 95 1200\n角度 1 90 1200\n角度 2 30 1200\n待つ 2500\n角度 1 60 1200\n角度 2 60 1200\n角度 3 120 1200\n角度 4 120 1200\n待つ 2000"
+  ]),
+  chillUp: Object.freeze([
+    "# ゆったりワルツ：ゆっくり右へ半分ほど回って止まり、左へ回って元の向きに戻って止まる（ボディを揺らしながら）\n揺らし\n車輪 1,3 35\n車輪 2,4 -35\n待つ 1500\n車輪 全部 0\n待つ 800\n車輪 1,3 -35\n車輪 2,4 35\n待つ 1500\n車輪 全部 0\n待つ 800",
+    "# 深呼吸：ゆっくり大きく伸び上がって止まり、ゆっくり低く沈んで止まる（ボディを揺らしながら）\n揺らし\n角度 1 80 1300\n角度 2 40 1300\n角度 3 100 1300\n角度 4 140 1300\n待つ 2000\n角度 1 35 1300\n角度 2 85 1300\n角度 3 145 1300\n角度 4 95 1300\n待つ 2000",
+    "# ごろごろ甘える：体を左へ傾けながらゆっくり左を向き、右へ傾けながら正面に戻る（ボディを揺らしながら）\n揺らし\n角度 1 30 1000\n角度 3 150 1000\n車輪 1,3 -30\n待つ 1000\n車輪 全部 0\n角度 1 60 1000\n角度 3 120 1000\n角度 2 90 1000\n角度 4 90 1000\n車輪 1,3 30\n待つ 1000\n車輪 全部 0\n角度 2 60 1000\n角度 4 120 1000\n待つ 1100",
+    "# なみなみ：4本の脚を左前・右前・右後ろ・左後ろの順にゆっくり前へ出しては戻し、波のようにうねる（ボディを揺らしながら）\n揺らし\n角度 1 35 600\n待つ 400\n角度 2 85 600\n角度 1 60 600\n待つ 400\n角度 4 145 600\n角度 2 60 600\n待つ 400\n角度 3 95 600\n角度 4 120 600\n待つ 400\n角度 3 120 600\n待つ 600",
+    "# ゆらゆら後ろ脚：後ろ脚を片方ずつゆっくり前へ踏み出しては戻し、ゆらゆら揺れる（ボディを揺らしながら）\n揺らし\n角度 3 95 900\n待つ 1100\n角度 3 120 900\n角度 4 145 900\n待つ 1100\n角度 4 120 900\n待つ 1100",
+    "# 寄り道：ゆっくり前へ出て、左、右、左とゆっくり見回してから、バックで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 30\n待つ 1200\n車輪 全部 0\n待つ 400\n車輪 1,3 -35\n待つ 600\n車輪 1,3 35\n待つ 1200\n車輪 1,3 -35\n待つ 600\n車輪 全部 0\n待つ 500\n車輪 全部 -30\n待つ 1200\n車輪 全部 0\n待つ 500"
+  ]),
+  groove: Object.freeze([
+    "# 対角ステップ：対角の脚どうしを素早く交互に踏み替えて、その場で小気味よく足踏みする\n角度 1 45 130\n角度 4 135 130\n待つ 170\n角度 1 60 130\n角度 4 120 130\n角度 2 75 130\n角度 3 105 130\n待つ 170\n角度 2 60 130\n角度 3 120 130\n待つ 170",
+    "# うなずき：前脚を2本そろえて小さく素早く曲げ伸ばしし、リズムに合わせてうなずくように体の前を上下させる\n角度 1 40 140\n角度 2 80 140\n待つ 180\n角度 1 60 140\n角度 2 60 140\n待つ 180",
+    "# 前後シェイク：前脚と後ろ脚を交互に素早く縮めて、体を前へ後ろへと小刻みにゆする\n角度 1 45 150\n角度 2 75 150\n角度 3 120 150\n角度 4 120 150\n待つ 190\n角度 1 60 150\n角度 2 60 150\n角度 3 135 150\n角度 4 105 150\n待つ 190"
+  ]),
+  grooveUp: Object.freeze([
+    "# ツイスト：拍に合わせて右へ左へと小刻みに向きを変えながら、対角の脚を踏み替える（ボディを揺らしながら）\n揺らし\n車輪 1,3 70\n車輪 2,4 -70\n角度 1 45 200\n角度 4 135 200\n角度 2 45 200\n角度 3 135 200\n待つ 250\n車輪 1,3 -70\n車輪 2,4 70\n角度 1 75 200\n角度 4 105 200\n角度 2 75 200\n角度 3 105 200\n待つ 250\n車輪 全部 0\n待つ 100",
+    "# 対角ダンス：対角の脚どうしをそろえて、前へ後ろへリズムよく大きく振る（ボディを揺らしながら・スケッチの aw キー）\nモード aw",
+    "# カクカクターン：拍に合わせて右へカクッ、カクッと向きを変え、同じように左へ戻る（ボディを揺らしながら）\n揺らし\n車輪 1,3 70\n待つ 150\n車輪 全部 0\n待つ 150\n車輪 1,3 70\n待つ 150\n車輪 全部 0\n待つ 150\n車輪 1,3 -70\n待つ 150\n車輪 全部 0\n待つ 150\n車輪 1,3 -70\n待つ 150\n車輪 全部 0\n待つ 150",
+    "# ノリノリ：拍に合わせて前脚で小さく弾みながら、左へ、右へとちょっとずつ向きを変える（ボディを揺らしながら）\n揺らし\n車輪 1,3 -50\n車輪 2,4 50\n角度 1 45 120\n角度 2 75 120\n待つ 180\n車輪 全部 0\n角度 1 60 120\n角度 2 60 120\n待つ 180\n車輪 1,3 50\n車輪 2,4 -50\n角度 1 45 120\n角度 2 75 120\n待つ 180\n車輪 全部 0\n角度 1 60 120\n角度 2 60 120\n待つ 180",
+    "# 足踏みダンス：左前・右後ろ・右前・左後ろの順に、4本の脚で素早く足踏みする（ボディを揺らしながら）\n揺らし\n角度 1 40 120\n待つ 150\n角度 1 60 120\n角度 4 140 120\n待つ 150\n角度 4 120 120\n角度 2 80 120\n待つ 150\n角度 2 60 120\n角度 3 100 120\n待つ 150\n角度 3 120 120\n待つ 150",
+    "# ムーンウォーク：前脚を交互に前へ踏み出しながら後ろへすべっていき、同じ足取りで前へ進んで元の場所へ戻る（ボディを揺らしながら）\n揺らし\n車輪 全部 -40\n角度 1 40 250\n角度 2 60 250\n待つ 350\n角度 1 60 250\n角度 2 80 250\n待つ 350\n車輪 全部 40\n角度 1 40 250\n角度 2 60 250\n待つ 350\n角度 1 60 250\n角度 2 80 250\n待つ 350\n車輪 全部 0\n角度 2 60 250\n待つ 400"
+  ])
+});
+// The letters of until 2026-12-21 in each set, in order: the set's first numbers (Hype_01 = C ...).
+const LETTERS_BY_SET = Object.freeze({"hype": "CFJORW", "hypeUp": "DGN", "chill": "BEIKPSTY", "chillUp": "ALZ", "groove": "HMUV", "grooveUp": "QX", "game": "", "idle": ""});
+// The 06 practice game's reactions (since 2026-12-21; chord-game.js): played once, not looped. A wrong chord tilts the
+// body for a moment, like a cat tilting its head (Game_01); while the misses go on, each one also sits a step lower on
+// legs spread forward and back (Game_02-06), and stays so; a chord played right afterwards stands it up (Game_07).
+// The game's reactions (06): a tilt that comes back (one wrong chord), and sitting lower with each wrong chord in a row.
+// The tilt moves the body-swing servo only (ボディ: the legs stay): to the right, then back to BODY.initial.
+// Sitting: legs swing forward/back, so a few degrees hardly change the height: 10° a step. Lower = front legs forward
+// (1 down, 2 up), back legs back (3 up, 4 down). Step k: all four legs 10k° lower (k = 1〜5).
+const SIT_STEP = 10, TILT_DEG = 70;
+const sitPose = k => [60 - SIT_STEP * k, 60 + SIT_STEP * k, 120 + SIT_STEP * k, 120 - SIT_STEP * k];
+const moveTo = (pose, ms) => pose.map((deg, i) => `角度 ${i + 1} ${deg} ${ms}`).join('\n');
+const tilt = `ボディ ${TILT_DEG} 300\n待つ 900\nボディ ${BODY.initial} 300\n待つ 350`;
+export const GAME_PROGRAMS = Object.freeze([
+  `# 首をかしげる：脚はそのままで、ボディ揺らしのサーボだけで体を右へ少し傾け、1秒ほどで戻す（ゲームの不正解）\n${tilt}`,
+  ...[1, 2, 3, 4, 5].map(k => `# 座りこむ ${k}：ミスが続いて、4本の脚を前後に開いて ${k} 段目（${SIT_STEP * k}°）まで腰を落とし、ボディで首をかしげる（ゲームの不正解・${k + 1} 回続けて${k === 5 ? '以上' : ''}）。終わっても座ったまま\n${moveTo(sitPose(k), 400)}\n待つ 450\n${tilt}`),
+  `# 立ち上がる：座りこんだ姿勢から、4本の脚を初期姿勢に戻して立ち上がる（ゲームでミスのあと正しく弾けたとき）\n${moveTo(sitPose(0), 600)}\n待つ 700`
+]);
+// Idle (入力なし, robot-ui.js): motions played once now and then while the input is silent, drawn from the idle pool
+// (motion-groups.js idle). idleRole says what each may do: 01 and 02 move the body-swing servo only (also while lying
+// down), 03 lies down and stays so (legs spread forward and back, slowly), 04 gets up again, 05 stretches the front legs.
+export const IDLE_PROGRAMS = Object.freeze([
+  `# 首を振る：入力がないとき、ときどき猫が頭をぷるぷる振るように、ボディ揺らしのサーボだけを左右に小刻みに振る（脚はそのまま）\nボディ 62 160\n待つ 180\nボディ 30 240\n待つ 260\nボディ 58 220\n待つ 240\nボディ 36 200\n待つ 220\nボディ ${BODY.initial} 180\n待つ 300`,
+  `# ボディ揺らし：脚はそのままで、ボディ揺らしのサーボだけを右・左・右とゆったり2往復弱させて、初期角度に戻す\nボディ ${BODY.plus} 500\n待つ 550\nボディ ${BODY.minus} 750\n待つ 800\nボディ ${BODY.plus} 750\n待つ 800\nボディ ${BODY.minus} 750\n待つ 800\nボディ ${BODY.initial} 400\n待つ 450`,
+  "# 這いつくばる：前脚を前へ、後ろ脚を後ろへ、ゆっくり前後に開脚して低く這いつくばり、そのまま（起き上がる動きが選ばれるまで立たない）\n角度 1 5 2500\n角度 2 115 2500\n角度 3 175 2500\n角度 4 65 2500\n待つ 2800",
+  "# 起き上がる：這いつくばった姿勢から、4本の脚をゆっくり初期姿勢に戻して立ち上がる\n角度 1 60 1500\n角度 2 60 1500\n角度 3 120 1500\n角度 4 120 1500\n待つ 1700",
+  "# 前脚を伸ばす：猫が伸びをするように、前脚を前へぐーっと伸ばして胸を下げ、後ろ脚でお尻を上げて少し止まり、元に戻る\n角度 1 15 900\n角度 2 105 900\n角度 3 105 900\n角度 4 135 900\n待つ 2100\n角度 1 60 800\n角度 2 60 800\n角度 3 120 800\n角度 4 120 800\n待つ 900"
+]);
+// The stance of axle_ver2 (initialAngle, in the page's servo order 1 左前 2 右前 3 左後 4 右後).
+export const STANCE = Object.freeze([60, 60, 120, 120]);
+// What an idle motion does to the pose (robot-ui.js idle): 'body' moves no legs or tires and ends by itself (it can
+// play while lying down or sitting), 'down' ends with the legs away from the stance (lying down: it stays so until an
+// 'up' is drawn), 'up' only brings all four legs back to the stance (getting up), 'other' anything else (a mode, a loop,
+// tires, legs that move and come back). null: a program that cannot run.
+export function idleRole(program) {
+  if (program.errors.length || isEmptyProgram(program)) return null;
+  if (program.mode || program.body || (program.loop && program.totalWait >= MIN_LOOP_WAIT)) return 'other';
+  const legs = program.ops.filter(o => o.type === 'angle');
+  if (program.ops.some(o => o.type === 'wheel')) return 'other';
+  if (!legs.length) return 'body';
+  const end = [...STANCE];
+  for (const op of legs) for (const i of op.servo < 0 ? [0, 1, 2, 3] : [op.servo]) end[i] = op.deg;
+  if (end.some((deg, i) => deg !== STANCE[i])) return 'down';
+  const moved = new Set(legs.flatMap(op => op.servo < 0 ? [0, 1, 2, 3] : [op.servo]));
+  return moved.size === 4 && legs.every(op => op.servo < 0 ? STANCE.every(d => d === op.deg) : op.deg === STANCE[op.servo]) ? 'up' : 'other';
+}
+// The game's reactions as made before (2026-12-21): first 6° steps and a 10〜14° tilt of the front legs (too small to
+// see), then 10° steps with the tilt done by the legs. Code saved as one of them takes the default now (robot-ui.js).
+const oldSit = (step, k) => [60 - step * k, 60 + step * k, 120 + step * k, 120 - step * k];
+const oldTilt1 = ([a, b]) => `角度 1 ${a - 14} 300\n角度 2 ${b - 10} 300\n待つ 900\n角度 1 ${a} 300\n角度 2 ${b} 300\n待つ 300`;
+const clampDeg = deg => Math.min(180, Math.max(0, deg));
+const oldMoveTo = (pose, ms, from = null) => pose.map((deg, i) => from && from[i] === deg ? '' : `角度 ${i + 1} ${deg} ${ms}`).filter(Boolean).join('\n');
+function oldTilt2(pose, k) {
+  const up = Math.min(15, 10 * k), [a, b, c, d] = pose, leaned = [clampDeg(a - 30), clampDeg(b - up), clampDeg(c + 20), clampDeg(d + up)];
+  return `${oldMoveTo(leaned, 250, pose)}\n待つ 900\n${oldMoveTo(pose, 300, leaned)}\n待つ 350`;
+}
+const OLD_GAME = [
+  [oldTilt1(oldSit(6, 0)),
+    ...[1, 2, 3, 4, 5].map(k => `${oldSit(6, k).map((deg, i) => `角度 ${i + 1} ${deg} 400`).join('\n')}\n待つ 450\n${oldTilt1(oldSit(6, k))}`),
+    `${oldSit(6, 0).map((deg, i) => `角度 ${i + 1} ${deg} 500`).join('\n')}\n待つ 600`],
+  [oldTilt2(oldSit(10, 0), 0),
+    ...[1, 2, 3, 4, 5].map(k => `${oldMoveTo(oldSit(10, k), 400)}\n待つ 450\n${oldTilt2(oldSit(10, k), k)}`),
+    null]  // standing up did not change
+];
+export const REPLACED_GAME_PROGRAMS = Object.freeze(Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n, i) =>
+  [`Game_0${n}`, Object.freeze(OLD_GAME.map(set => set[i]).filter(Boolean))])));
+// Letter -> its name now (the same motion).
+export const LETTER_NAMES = Object.freeze(Object.fromEntries(COMMAND_SETS.flatMap(set => [...LETTERS_BY_SET[set.id]].map((letter, i) => [letter, commandId(set.id, i + 1)]))));
+// The default programs: per set, the old motions (by their letters), then the new ones.
+export const DEFAULT_PROGRAMS = Object.freeze(Object.fromEntries(COMMAND_SETS.flatMap(set => [
+  ...[...LETTERS_BY_SET[set.id]].map(letter => LETTER_PROGRAMS[letter]),
+  ...(set.id === 'game' ? GAME_PROGRAMS.map(code => ({loop: false, code}))
+    : set.id === 'idle' ? IDLE_PROGRAMS.map(code => ({loop: false, code}))
+    : NEW_PROGRAMS[set.id].map(code => ({loop: true, code})))
+].map((program, i) => [commandId(set.id, i + 1), Object.freeze({...program})]))));
+export const COMMAND_IDS = Object.freeze(Object.keys(DEFAULT_PROGRAMS));
+// {set, number} of a command name, or null.
+export function commandParts(id) {
+  const m = /^([A-Za-z]+)_(\d\d)$/.exec(id ?? ''), set = m && COMMAND_SETS.find(s => s.prefix === m[1]);
+  return set && COMMAND_IDS.includes(id) ? {set: set.id, number: Number(m[2])} : null;
+}
+export const commandSet = id => COMMAND_SETS.find(s => s.id === commandParts(id)?.set) ?? null;
+// The commands of one set, in order.
+export const setCommands = setId => COMMAND_IDS.filter(id => commandParts(id).set === setId);
+// The short label of a command for small boxes: the style's initial, ↑ when built up, and the number
+// (Hype_03 -> H03, ChillUp_01 -> C↑01). STOP and unknown ids stay as they are.
+export const shortLabel = id => {
+  const set = commandSet(id);
+  return set ? `${set.short ?? set.prefix[0]}${set.kind === 'body' ? '↑' : ''}${pad(commandParts(id).number)}` : id;
+};
+// The command for a typed name, whatever its case (hype_03 -> Hype_03), or null.
+export const findCommand = text => COMMAND_IDS.find(id => id.toLowerCase() === String(text).toLowerCase()) ?? null;
 // Defaults replaced since they came out, per letter (2026-12-18: F drifted 7 mm a loop; Q, S and Z did not come back to
-// where they started; then G L N Q X Z, the 盛り上がり motions, got 揺らし). Saved code still equal to one of them takes
-// the default of now (robot-ui.js loadPrograms).
+// where they started; then G L N Q X Z, the 盛り上がり motions, got 揺らし). Code saved under a letter that is still
+// equal to one of them is not kept as the player's own (robot-ui.js loadPrograms).
 export const REPLACED_DEFAULTS = Object.freeze({
   F: Object.freeze(["# 飛びかかる：低く構えて少し後ろへためてから、前脚を伸ばして勢いよく前へ飛び出し、ゆっくり戻る\n角度 1 35 400\n角度 2 85 400\n角度 3 145 400\n角度 4 95 400\n車輪 全部 -40\n待つ 500\n車輪 全部 0\n待つ 500\n車輪 全部 100\n角度 1 0 300\n角度 2 120 300\n待つ 450\n車輪 全部 0\n待つ 500\n角度 1 60 500\n角度 2 60 500\n角度 3,4 120 500\n車輪 全部 -35\n待つ 900\n車輪 全部 0\n待つ 600"]),
   G: Object.freeze(["# しっぽを追ってくるくる：その場で右へくるくる回り、止まって前脚でちょいちょいしてから、左へ回り直す\n車輪 1,3 70\n車輪 2,4 -70\n待つ 1600\n車輪 全部 0\n角度 1 30 250\n角度 2 90 250\n待つ 350\n角度 1 60 250\n角度 2 60 250\n待つ 350\n車輪 1,3 -70\n車輪 2,4 70\n待つ 1600\n車輪 全部 0\n待つ 500"]),
@@ -244,12 +423,28 @@ export const REPLACED_DEFAULTS = Object.freeze({
 });
 // 2026-12-18: the motions kept from the set before (its letter -> the letter now). All others were removed.
 export const KEPT_MOTIONS = Object.freeze({K: 'A', T: 'B', Z: 'C', D: 'D'});
-// A command letter from the set before, as it is now: the kept ones move, the removed ones give null. STOP stays.
+// A command letter from the set before 2026-12-18, as the letter it had until 2026-12-21: the kept ones move, the
+// removed ones give null. STOP stays.
 export const keptCommand = old => old === 'STOP' ? 'STOP' : KEPT_MOTIONS[old] ?? null;
+// A command letter saved until 2026-12-21, as its name now (the same motion). STOP stays; anything else gives null.
+export const renamedCommand = letter => letter === 'STOP' ? 'STOP' : LETTER_NAMES[letter] ?? null;
 // An empty program (no モード, no ops): a free slot, never sent.
 export const isEmptyProgram = program => !program.errors.length && !program.mode && !program.ops.length;
-// One loop of a program in ms: the sum of its waits, or for a sketch mode two poses (there and back). 0 when unknown.
-export const loopMs = program => program.errors.length ? 0 : program.mode ? 2 * (MODES[program.mode]?.pose?.interval ?? 0) : program.totalWait;
+// One loop of a program in ms: the sum of its waits, or for a sketch mode two poses (there and back, at its tempo).
+// 0 when unknown.
+export const loopMs = program => program.errors.length ? 0
+  : program.mode ? Math.round(2 * (MODES[program.mode]?.pose?.interval ?? 0) * 100 / (program.tempo ?? 100)) : program.totalWait;
+// The same code at speed times the speed: every 角度 time and 待つ shorter (longer when speed < 1), every 車輪 faster.
+// Used for the preview of a mode run at another 速さ.
+function scaleMotionCode(code, speed) {
+  return String(code).split('\n').map(line => {
+    const [word, ...args] = line.trim().split(/\s+/), kind = KEYWORDS[word?.toLowerCase()];
+    if (kind === 'wait' && args.length === 1) args[0] = String(Math.max(10, Math.round(Number(args[0]) / speed)));
+    else if (kind === 'angle' && args.length === 3) args[2] = String(Math.round(Number(args[2]) / speed));
+    else return line;
+    return [word, ...args].join(' ');
+  }).join('\n');
+}
 
 // Mirrors the firmware interpreter: angle ops start a linear ramp and continue; wait blocks;
 // a looping program restarts after its last op; a finished one-shot program keeps the servo state.
@@ -268,8 +463,9 @@ export class MotionPlayer {
   }
   run(command, program, now) {
     this.update(now);
-    const mode = program.mode ? MODES[program.mode] : null, swing = mode ? (mode.body ? mode.pose : null) : program.body ? BODY_DRIVE : null;
-    if (mode) program = parseMotionCode(mode.preview, {loop: true});
+    const mode = program.mode ? MODES[program.mode] : null, k = 100 / (program.tempo ?? 100);
+    const swing = mode ? (mode.body ? {interval: mode.pose.interval * k, move: mode.pose.move * k} : null) : program.body ? BODY_DRIVE : null;
+    if (mode) program = parseMotionCode(scaleMotionCode(mode.preview, 1 / k), {loop: true});
     if (swing) {
       // Swinging already (the same mode with the body added, or another program with 揺らし): it keeps its rhythm, as in the sketch.
       if (!this.bodySwing) this.bodySwing = {...swing, start: now, poses: -1};
@@ -308,6 +504,7 @@ export class MotionPlayer {
       const servos = op.servo < 0 ? [0, 1, 2, 3] : [op.servo];
       if (op.type === 'wait') { this.waitUntil += op.ms; if (this.waitUntil < now - 1000) this.waitUntil = now; }
       else if (op.type === 'wheel') for (const s of servos) this.wheels[s] = op.speed;
+      else if (op.type === 'body') { if (!this.bodySwing) this.moveBody(op.deg, this.waitUntil, op.ms); }
       else for (const s of servos) {
         this.ramps[s] = {from: this.angles[s], to: op.deg, start: this.waitUntil, ms: op.ms};
         if (!op.ms) { this.angles[s] = op.deg; this.ramps[s] = null; }

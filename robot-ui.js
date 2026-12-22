@@ -1,22 +1,25 @@
 // 05 演奏（奏法アイコン → コマンド）/ コマンド（動き）の動作コード / 仮入力 / 手動操作（WASD） / ランダム動作 / Arduino・ESP32 (Web Serial / Web Bluetooth)
-import {COMMAND_IDS, DEFAULT_PROGRAMS, FIRMWARE, KEPT_MOTIONS, MODES, REPLACED_DEFAULTS, canDrive, driveLine, firmwareProblem, isEmptyProgram, loopMs, parseMotionCode, storesPrograms, toWire} from './motion.js';
+import {COMMAND_IDS, COMMAND_SETS, DEFAULT_PROGRAMS, FIRMWARE, LETTERS, LETTER_PROGRAMS, MODES, REPLACED_DEFAULTS, REPLACED_GAME_PROGRAMS, canDrive, commandSet, driveLine, findCommand, firmwareProblem, idleRole, isEmptyProgram, loopMs, parseMotionCode, renamedCommand, setCommands, shortLabel, storesPrograms, toWire} from './motion.js';
 import {motionDiagram} from './diagram.js';
 import {every} from './clock.js';
-import {MOTION_GROUPS, MotionPicker, groupOf, normalizeMotionGroups, poolFor} from './motion-groups.js';
+import {DEFAULT_GROUP_POOLS, MOTION_GROUPS, MotionPicker, groupOf, normalizeMotionGroups, poolFor} from './motion-groups.js';
 
 const $ = id => document.getElementById(id);
-const STORAGE_KEY = 'guitar-motion-lab/programs/v5';
-// v4 = the motion set before 2026-12-18: only the motions kept from it (motion.js KEPT_MOTIONS) move to their new
-// letters, with the code saved for them; the rest of it is dropped. Older saves (v3, v2) are not read any more.
-const V4_STORAGE_KEY = 'guitar-motion-lab/programs/v4';
-// v1 = the pools of the motion set before 2026-12-18 (other motions under the same letters): not read.
-const GROUPS_STORAGE_KEY = 'guitar-motion-lab/motion-groups/v2';
+const STORAGE_KEY = 'guitar-motion-lab/programs/v6';
+// v5 = the programs by letter A-Z (until 2026-12-21): code the player changed moves to the letter's name now (motion.js
+// renamedCommand, the same motion); the rest takes the defaults. Older saves (v4 and before) are not read any more.
+const V5_STORAGE_KEY = 'guitar-motion-lab/programs/v5';
+const GROUPS_STORAGE_KEY = 'guitar-motion-lab/motion-groups/v3';
+// v2 = pools of letters (until 2026-12-21): pools still as they were by default take the new defaults (with the motions
+// added since); pools the player changed keep their motions under the new names. v1 is not read.
+const V2_GROUPS_STORAGE_KEY = 'guitar-motion-lab/motion-groups/v2';
+const V2_DEFAULT_POOLS = {intense: {normal: 'CFJORW', body: 'DGN'}, calm: {normal: 'BEIKPSTY', body: 'ALZ'}, cutting: {normal: 'HMUV', body: 'QX'}};
 // Same motion, whatever the comments say.
-const sameMotion = (a, b) => { const p = parseMotionCode(a), q = parseMotionCode(b); return !p.errors.length && p.mode === q.mode && p.body === q.body && JSON.stringify(p.ops) === JSON.stringify(q.ops); };
+const sameMotion = (a, b) => { const p = parseMotionCode(a), q = parseMotionCode(b); return !p.errors.length && p.mode === q.mode && p.tempo === q.tempo && p.body === q.body && JSON.stringify(p.ops) === JSON.stringify(q.ops); };
 const HEARTBEAT_MS = 300;
 // Play mode: 06 takes the robot over from the 03 judgements (see setPlayMode). (07's scale mode was removed on 2026-12-18.)
 const PLAY_MODES = {
-  chord: {name: 'コードモード', source: 'コード判定', section: '06', what: 'コード'}
+  chord: {name: 'コード入力モード', source: 'コード判定', section: '06', what: 'コード'}
 };
 // Nordic UART service, as advertised by firmware/axle_ver2 on an ESP32 (z7_link.h).
 const NUS = {service: '6e400001-b5a3-f393-e0a9-e50e24dcca9e', rx: '6e400002-b5a3-f393-e0a9-e50e24dcca9e', tx: '6e400003-b5a3-f393-e0a9-e50e24dcca9e'};
@@ -24,7 +27,7 @@ const NUS = {service: '6e400001-b5a3-f393-e0a9-e50e24dcca9e', rx: '6e400002-b5a3
 export function initRobot() {
   // labels: command -> the playing styles that send it (for tooltips and warnings); the command's own name is its motion.
   // poolLabels: command -> the motion groups whose pools hold it (tooltips only: a pool skips what cannot run).
-  let programs = loadPrograms(), selected = 'A', labels = {}, poolLabels = {};
+  let programs = loadPrograms(), selected = COMMAND_IDS[0], labels = {}, poolLabels = {};
   // Motion groups (motion-groups.js): on, and per group the ふつう / 盛り上がり pools; picker = the motion picked for the
   // stretch of playing going on.
   let groups = loadGroups();
@@ -43,12 +46,52 @@ export function initRobot() {
   let randomReady = false; // the 01 random motion block is set up (renderLink redraws it from then on)
   // Random motion (01): on; the judged command it last swapped, where it came from, and the motion sent for it.
   const random = {on: false, judged: null, from: '', sent: null};
+  // Idle (入力なし): while the 03 link or a play mode has the robot, its input is silent and nothing but STOP (or a pose
+  // the game keeps) is in effect, the caller says idle; then now and then a motion of the idle pool (groups.idle) plays
+  // once: the first IDLE_FIRST_MS after it went quiet, then every IDLE_MIN_MS〜IDLE_MAX_MS. lastGuitar / lastPlay stay, so
+  // the next command that is not STOP runs as usual. What may be drawn depends on the pose (motion.js idleRole):
+  //   standing: 'body', 'other' and 'down' motions; lying down (after a 'down' one): only 'body' and 'up' ones, so it
+  //   stays down until getting up is drawn; a pose the game keeps (sitting, keep): only 'body' ones.
+  // A looping motion (a mode, or a loop) is stopped after one loop. Anything else sent to the robot ends lying down
+  // (STOP brings the legs back to the stance). seen: the last call saying idle; last: the motion drawn last.
+  const IDLE_FIRST_MS = 5000, IDLE_MIN_MS = 8000, IDLE_MAX_MS = 15000;
+  const idle = {since: null, next: 0, seen: 0, source: '', keep: false, down: false, last: null, stopTimer: null};
+  function noteIdle(wanted, source = '') {
+    const now = performance.now();
+    if (!wanted) { idle.since = null; return; }
+    if (idle.since === null) { idle.since = now; idle.next = now + IDLE_FIRST_MS; }
+    idle.seen = now; idle.source = source; idle.keep = wanted === 'keep';
+  }
+  // The idle motions that may be drawn now, by the pose (above).
+  function idleChoices() {
+    const allowed = idle.keep ? ['body'] : idle.down ? ['body', 'up'] : ['body', 'other', 'down'];
+    return groups.idle.filter(id => runnable(id) && allowed.includes(idleRole(compile(id))));
+  }
+  function playIdle(id, source) {
+    const program = compile(id), role = idleRole(program);
+    if (!execute(id, source, {fromIdle: true})) return;
+    idle.last = id;
+    if (role === 'down') idle.down = true;
+    if (role === 'up') idle.down = false;
+    if (program.mode || program.loop) {
+      const ms = Math.max(loopMs(program), 1500);
+      idle.stopTimer = setTimeout(() => { if (current.command === id && current.source === source) execute('STOP', `${source}（1回分で停止）`, {fromIdle: true}); }, ms);
+    }
+  }
+  // Its own clock (clock.js), so it keeps time while the page is hidden.
+  every(250, () => {
+    const now = performance.now();
+    if (idle.since === null || now - idle.seen > 600 || now < idle.next || manual.on || sequenceTimer) return;
+    idle.next = now + IDLE_MIN_MS + Math.random() * (IDLE_MAX_MS - IDLE_MIN_MS);
+    const choices = idleChoices(), fresh = choices.filter(id => id !== idle.last), pool = fresh.length ? fresh : choices;
+    if (pool.length) playIdle(pool[Math.floor(Math.random() * pool.length)], `${idle.source}：入力なし（ときどき猫らしく）`);
+  });
   // What the Arduino itself confirmed (from its replies), so the screen shows whether a line really arrived.
   function setAck(text, state = '') { $('arduinoAck').textContent = `Arduino：${text}`; $('arduinoAck').dataset.state = state; }
   // firmware / version: the sketch name and version from its READY line (null until then); decide which commands can run.
   const serial = {port: null, writer: null, reader: null, closed: null, heartbeat: null, ready: false, firmware: null, version: null};
-  // 動作コード kept on the board (axle_ver2 version 7+): letter -> the RUN line it confirmed with OK DEF.
-  // While a letter's line matches, the page sends only "RUN <letter>" (one short line, quick over Bluetooth).
+  // 動作コード kept on the board (axle_ver2 version 7+): command -> the RUN line it confirmed with OK DEF.
+  // While a command's line matches, the page sends only "RUN <command>" (one short line, quick over Bluetooth).
   let stored = {}, defining = {}, defineTimer = null;
 
   // ---------- programs ----------
@@ -60,25 +103,35 @@ export function initRobot() {
         const saved = JSON.parse(current);
         for (const id of COMMAND_IDS) {
           const code = saved[id]?.code;
-          // An empty saved slot takes its default if it has one, and so does a default replaced since (REPLACED_DEFAULTS:
-          // saving writes every program, so an old default would otherwise stay).
-          const replaced = typeof code === 'string' && (REPLACED_DEFAULTS[id] ?? []).some(old => sameMotion(code, old));
-          if (typeof code === 'string' && (code.trim() || !DEFAULT_PROGRAMS[id].code) && !replaced) base[id] = {code, loop: !!saved[id].loop};
+          // An empty saved slot takes its default if it has one; so does a default replaced since (the game's reactions).
+          if ((REPLACED_GAME_PROGRAMS[id] ?? []).some(old => typeof code === 'string' && sameMotion(code, old))) continue;
+          if (typeof code === 'string' && (code.trim() || !DEFAULT_PROGRAMS[id].code)) base[id] = {code, loop: !!saved[id].loop};
         }
       } else {
-        // First visit since the motion set was renewed: the kept motions bring the code saved for them, if it was
-        // changed (the same motion takes the new default, whose name and comment are the current ones).
-        const before = JSON.parse(localStorage.getItem(V4_STORAGE_KEY) ?? '{}');
-        for (const [old, id] of Object.entries(KEPT_MOTIONS)) {
-          const code = before[old]?.code;
-          if (typeof code === 'string' && code.trim() && !sameMotion(code, DEFAULT_PROGRAMS[id].code)) base[id] = {code, loop: !!before[old].loop};
+        // First visit since the commands got names: code saved under a letter moves to its name, if the player changed
+        // it (code equal to a default of that letter, now or replaced since, takes the default, whose comment is current).
+        const before = JSON.parse(localStorage.getItem(V5_STORAGE_KEY) ?? '{}');
+        for (const letter of LETTERS) {
+          const code = before[letter]?.code, defaults = [LETTER_PROGRAMS[letter].code, ...(REPLACED_DEFAULTS[letter] ?? [])];
+          if (typeof code === 'string' && code.trim() && !defaults.some(old => sameMotion(code, old))) base[renamedCommand(letter)] = {code, loop: !!before[letter].loop};
         }
       }
     } catch {}
     return base;
   }
   function loadGroups() {
-    try { return normalizeMotionGroups(JSON.parse(localStorage.getItem(GROUPS_STORAGE_KEY) ?? 'null')); } catch { return normalizeMotionGroups(null); }
+    try {
+      const saved = JSON.parse(localStorage.getItem(GROUPS_STORAGE_KEY) ?? 'null');
+      if (saved) return normalizeMotionGroups(saved);
+      const old = JSON.parse(localStorage.getItem(V2_GROUPS_STORAGE_KEY) ?? 'null');
+      if (!old) return normalizeMotionGroups(null);
+      const pools = Object.fromEntries(MOTION_GROUPS.map(g => [g.id, Object.fromEntries(['normal', 'body'].map(kind => {
+        const list = old.pools?.[g.id]?.[kind];
+        if (!Array.isArray(list) || list.join('') === V2_DEFAULT_POOLS[g.id][kind]) return [kind, [...DEFAULT_GROUP_POOLS[g.id][kind]]];
+        return [kind, list.map(renamedCommand).filter(Boolean)];
+      }))]));
+      return normalizeMotionGroups({on: old.on, pools});
+    } catch { return normalizeMotionGroups(null); }
   }
   function saveGroups() {
     try { localStorage.setItem(GROUPS_STORAGE_KEY, JSON.stringify(groups)); } catch {}
@@ -90,7 +143,7 @@ export function initRobot() {
   const EMPTY = 'このコマンドは動作が未設定です（05 で動作コードを書いてください）';
   const empty = id => isEmptyProgram(compile(id));
   // Random motion: the motions that can run now, and the one to send for a judged command (STOP stays STOP).
-  const randomPool = () => COMMAND_IDS.filter(id => !unsupported(id));
+  const randomPool = () => COMMAND_IDS.filter(id => commandSet(id).group && !unsupported(id)); // not the game's reactions or the idle ones
   function randomFor(command, from) {
     if (!random.on || command === 'STOP') { random.judged = random.sent = null; return command; }
     const pool = randomPool(), others = pool.filter(id => id !== current.command), choices = others.length ? others : pool;
@@ -110,6 +163,7 @@ export function initRobot() {
     const add = (map, command, name) => { map[command] = map[command] ? `${map[command]}・${name}` : name; };
     for (const g of ownStyles()) add(labels, assignments[g.id], g.name);
     for (const g of ownStyles()) add(labels, bodyAssignments[g.id], `${g.name}＋揺らし`);
+    for (const id of groups.idle) add(poolLabels, id, '入力待ち（ランダム）');
     if (!groups.on) return;
     for (const group of MOTION_GROUPS) {
       for (const id of groups.pools[group.id].normal) add(poolLabels, id, `${group.name}（ランダム）`);
@@ -125,11 +179,20 @@ export function initRobot() {
     const mode = compile(id).mode;
     return comment || (mode && MODES[mode].name) || '未割り当て';
   }
+  // The colour of a command set: that of the group it is made for (motion.js COMMAND_SETS).
+  const setColor = set => set.group ? groupColor(MOTION_GROUPS.find(g => g.id === set.group)) : set.kind === 'idle' ? '#7f8fa6' : '#e0457b'; // the game's: 06's pink
+  // A heading per set (its name and colour; ↑ = built up), then its commands.
+  function setHeading(set, tag = 'div') {
+    const h = document.createElement(tag);
+    h.className = 'cmd-set'; h.dataset.kind = set.kind; h.style.setProperty('--set', setColor(set));
+    h.innerHTML = `<b>${set.prefix}</b><span>${esc(set.name)}${set.kind === 'body' ? '（ボディを揺らす）' : ''}</span>`;
+    return h;
+  }
   function renderTabs() {
-    $('cmdTabs').replaceChildren(...COMMAND_IDS.map(id => {
+    $('cmdTabs').replaceChildren(...COMMAND_SETS.flatMap(set => [setHeading(set), ...setCommands(set.id).map(id => {
       const b = document.createElement('button');
       b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === selected));
-      b.dataset.command = id;
+      b.dataset.command = id; b.style.setProperty('--set', setColor(set));
       const errors = compile(id).errors.length, problem = !errors && unsupported(id);
       // A dot for each playing style that sends this command, and for each motion group whose pool holds it
       // (a ring = the built-up variant).
@@ -140,16 +203,18 @@ export function initRobot() {
         groups.pools[group.id].normal.includes(id) ? `<i style="--dot:${groupColor(group)}"></i>` : '',
         groups.pools[group.id].body.includes(id) ? `<i class="body" style="--dot:${groupColor(group)}"></i>` : '']) : [])].join('');
       const sentBy = [labels[id], poolLabels[id]].filter(Boolean).join('・');
-      b.innerHTML = `<b>${id}</b><small>${caption(id)}</small>${dots ? `<span class="dots">${dots}</span>` : ''}${errors ? '<em>エラー</em>' : empty(id) ? '<em class="empty">未設定</em>' : problem ? '<em>非対応</em>' : ''}`;
-      b.title = [caption(id), problem || (sentBy ? `演奏：${sentBy}` : 'どの演奏にも割り当てていません（仮入力・連続実行・ダンスで使えます）')].join('\n');
+      b.innerHTML = `<b>${shortLabel(id)}</b><small>${esc(caption(id))}</small>${dots ? `<span class="dots">${dots}</span>` : ''}${errors ? '<em>エラー</em>' : empty(id) ? '<em class="empty">未設定</em>' : problem ? '<em>非対応</em>' : ''}`;
+      b.title = [`${id}　${caption(id)}`, problem || (sentBy ? `演奏：${sentBy}` : 'どの演奏にも割り当てていません（仮入力・連続実行・ダンスで使えます）')].join('\n');
       b.onclick = () => { selected = id; showEditor(); };
       return b;
-    }));
-    for (const b of $('commandPad').children) {
+    })]));
+    for (const b of $('commandPad').querySelectorAll('button[data-command]')) {
       const problem = b.dataset.command !== 'STOP' && unsupported(b.dataset.command);
       b.classList.toggle('unsupported', !!problem);
-      b.title = problem || (b.dataset.command === 'STOP' ? '' : caption(b.dataset.command));
+      b.title = problem || (b.dataset.command === 'STOP' ? '' : `${b.dataset.command}　${caption(b.dataset.command)}`);
+      if (b.dataset.command !== 'STOP') b.style.setProperty('--set', setColor(commandSet(b.dataset.command)));
     }
+    for (const h of $('commandPad').querySelectorAll('.cmd-set')) h.style.setProperty('--set', setColor(COMMAND_SETS.find(s => s.prefix === h.dataset.prefix)));
     renderStyles();
     renderLink();
   }
@@ -158,7 +223,8 @@ export function initRobot() {
   // One row per playing style: its coloured block, then the motion it sends normally and while built up.
   // Opening a row shows each motion's diagram, a select to change it, and a test button.
   const esc = text => String(text).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-  const commandOptions = () => COMMAND_IDS.map(id => `<option value="${id}">${id}　${esc(empty(id) ? '未設定' : caption(id))}</option>`).join('');
+  const commandOptions = () => COMMAND_SETS.map(set => `<optgroup label="${set.prefix}（${esc(set.name)}）">${setCommands(set.id)
+    .map(id => `<option value="${id}">${id}　${esc(empty(id) ? '未設定' : caption(id))}</option>`).join('')}</optgroup>`).join('');
   // What is wrong with a command for the 演奏 list: 'none' (no motion), 'err' (code error / sketch cannot run it), or ''.
   const trouble = id => empty(id) ? 'none' : compile(id).errors.length || unsupported(id) ? 'err' : '';
   function troubleText(id) {
@@ -167,7 +233,7 @@ export function initRobot() {
     if (program.errors.length) return '動作コードにエラーがあります';
     return unsupported(id) || '';
   }
-  const motion = id => `<span class="mv ${trouble(id)}"><span class="key">${id}</span><span>${esc(empty(id) ? '未設定' : caption(id))}</span></span>`;
+  const motion = id => `<span class="mv ${trouble(id)}" title="${id}"><span class="key" style="--set:${commandSet(id) ? setColor(commandSet(id)) : 'var(--ink)'}">${shortLabel(id)}</span><span>${id}・${esc(empty(id) ? '未設定' : caption(id))}</span></span>`;
   function motionBox(g, body) {
     const id = body ? bodyAssignments[g.id] : assignments[g.id], label = body ? '盛り上がり' : 'ふつう', problem = troubleText(id);
     const program = compile(id), drawable = !empty(id) && !program.errors.length;
@@ -177,10 +243,10 @@ export function initRobot() {
       <small class="${problem ? 'e' : ''}">${label}${problem ? `・${esc(problem)}` : ''}</small>
     </div>`;
   }
-  // Motion group row: the group's block, then its ふつう and 盛り上がり pools. Opening it shows a toggle per motion
-  // (A-Z) for each pool, and a test button that runs a random pick of each.
+  // Motion group row: the group's block, then its ふつう and 盛り上がり pools. Opening it shows a toggle per command
+  // (a row per command set) for each pool, and a test button that runs a random pick of each.
   const poolKeys = (list, kind) => list.length
-    ? `<span class="pool-keys" data-kind="${kind}">${list.map(id => `<span class="key ${trouble(id)}" data-id="${id}" title="${id} ${esc(empty(id) ? '未設定' : caption(id))}${troubleText(id) ? `（${esc(troubleText(id))}）` : ''}">${id}</span>`).join('')}</span>`
+    ? `<span class="pool-keys" data-kind="${kind}">${list.map(id => `<span class="key ${trouble(id)}" data-id="${id}" style="--set:${setColor(commandSet(id))}" title="${id} ${esc(empty(id) ? '未設定' : caption(id))}${troubleText(id) ? `（${esc(troubleText(id))}）` : ''}">${shortLabel(id)}</span>`).join('')}</span>`
     : `<span class="pool-keys empty" data-kind="${kind}">なし</span>`;
   function poolBox(group, kind) {
     const list = groups.pools[group.id][kind], can = list.filter(runnable).length;
@@ -189,8 +255,8 @@ export function initRobot() {
       : can < list.length ? `${list.length} 個中 ${can} 個から選びます（${list.length - can} 個は実行できないため飛ばします）` : `${list.length} 個からランダムに1つ`;
     return `<div class="pool-box" data-kind="${kind}">
       <small class="${list.length && !can ? 'e' : ''}">${label}：${note}</small>
-      <div class="pool-pick" role="group" aria-label="${esc(group.name)}の${label}の動き">${COMMAND_IDS.map(id =>
-        `<button type="button" class="pool-chip ${trouble(id)}" data-id="${id}" aria-pressed="${list.includes(id)}" title="${id} ${esc(empty(id) ? '未設定' : caption(id))}">${id}</button>`).join('')}</div>
+      <div class="pool-pick" role="group" aria-label="${esc(group.name)}の${label}の動き">${COMMAND_SETS.map(set => `<span class="pool-set" style="--set:${setColor(set)}">${set.prefix}</span>${setCommands(set.id).map(id =>
+        `<button type="button" class="pool-chip ${trouble(id)}" data-id="${id}" style="--set:${setColor(set)}" aria-pressed="${list.includes(id)}" title="${id} ${esc(empty(id) ? '未設定' : caption(id))}">${shortLabel(id)}</button>`).join('')}`).join('')}</div>
     </div>`;
   }
   function groupRow(group) {
@@ -219,6 +285,40 @@ export function initRobot() {
     };
     return row;
   }
+  // The idle row (入力待ち): one pool, played now and then while the input is silent (idle above). Each chip says what the
+  // motion may do (idleRole), listed under the pool and in each chip's tooltip.
+  const ROLE_NAMES = {body: 'ボディだけ（這いつくばった・座った姿勢のままでも選ぶ）', down: '這いつくばる（起き上がる動きが選ばれるまで立たない）', up: '起き上がる（這いつくばったときだけ選ぶ）', other: '立っているときだけ選ぶ（くり返す動きは1回分で止める）'};
+  const ROLE_SHORT = {body: 'ボディだけ', down: '這いつくばる', up: '起き上がる', other: '立っているときだけ'};
+  function idleRow() {
+    const row = document.createElement('details'), list = groups.idle, can = list.filter(runnable).length;
+    row.className = 'style-row group-row idle-row'; row.dataset.group = 'idle'; row.style.setProperty('--style', setColor(COMMAND_SETS.find(set => set.kind === 'idle')));
+    row.open = openStyles.has('group:idle');
+    const role = id => idleRole(compile(id));
+    const roles = Object.keys(ROLE_SHORT).map(r => [r, list.filter(id => role(id) === r)]).filter(([, ids]) => ids.length)
+      .map(([r, ids]) => `${ROLE_SHORT[r]}：${ids.map(shortLabel).join('・')}`).join(' ／ ');
+    const note = !list.length ? 'なし：入力がなくても動きません'
+      : `${can < list.length ? `${list.length} 個中 ${can} 個` : `${list.length} 個`}から、入力がない間ときどき1つ（5秒後から8〜15秒おき）。這いつくばったら、起き上がる動きが選ばれるまではボディだけの動きを選びます`;
+    row.innerHTML = `<summary><span class="style-block" title="音が入ってこないとき、ときどき動く">入力待ち<small>ランダム</small></span>${poolKeys(list, 'idle')}</summary>
+      <div class="style-more"><div class="pool-box" data-kind="idle">
+        <small class="${list.length && !can ? 'e' : ''}">${esc(note)}</small>
+        ${roles ? `<small>${esc(roles)}</small>` : ''}
+        <div class="pool-pick" role="group" aria-label="入力待ちの動き">${COMMAND_SETS.map(set => `<span class="pool-set" style="--set:${setColor(set)}">${set.prefix}</span>${setCommands(set.id).map(id =>
+          `<button type="button" class="pool-chip ${trouble(id)}" data-id="${id}" style="--set:${setColor(set)}" aria-pressed="${list.includes(id)}" title="${id} ${esc(empty(id) ? '未設定' : caption(id))}${role(id) ? `：${ROLE_NAMES[role(id)]}` : ''}">${shortLabel(id)}</button>`).join('')}`).join('')}</div>
+      </div>
+      <div class="style-test"><button type="button" title="入力待ちの動きから、いまの姿勢で選べるものを1つ実行します">ランダムにテスト実行</button></div></div>`;
+    row.ontoggle = () => { if (row.open) openStyles.add('group:idle'); else openStyles.delete('group:idle'); };
+    for (const chip of row.querySelectorAll('.pool-chip')) chip.onclick = () => {
+      const id = chip.dataset.id;
+      groups.idle = groups.idle.includes(id) ? groups.idle.filter(x => x !== id) : COMMAND_IDS.filter(x => x === id || groups.idle.includes(x));
+      saveGroups();
+    };
+    row.querySelector('.style-test button').onclick = () => {
+      const choices = idleChoices();
+      if (!choices.length) { $('sequenceStatus').textContent = '「入力待ち」には、いまの姿勢で実行できる動きがありません。'; return; }
+      cancelSequence(); playIdle(choices[Math.floor(Math.random() * choices.length)], 'テスト「入力待ち」');
+    };
+    return row;
+  }
   // The motion picked for the group playing now, lit in its pool (whether or not the robot is linked).
   function markRunning() {
     const picked = picker.key === null ? null : picker.motion;
@@ -244,11 +344,12 @@ export function initRobot() {
         runSequence([{command: assignments[g.id], seconds: 2}, {command: bodyAssignments[g.id], seconds: 2}, {command: 'STOP', seconds: 2}], `テスト「${g.name}」`);
       return row;
     });
-    $('styleRows').replaceChildren(...(groups.on ? MOTION_GROUPS.map(groupRow) : []), ...rows);
+    $('styleRows').replaceChildren(...(groups.on ? MOTION_GROUPS.map(groupRow) : []), idleRow(), ...rows);
     markRunning();
     $('groupOn').checked = groups.on;
     const used = id => ownStyles().some(g => assignments[g.id] === id || bodyAssignments[g.id] === id) ||
-      groups.on && MOTION_GROUPS.some(group => groups.pools[group.id].normal.includes(id) || groups.pools[group.id].body.includes(id));
+      groups.on && MOTION_GROUPS.some(group => groups.pools[group.id].normal.includes(id) || groups.pools[group.id].body.includes(id)) ||
+      groups.idle.includes(id);
     const count = kind => ownStyles().filter(g => trouble(assignments[g.id]) === kind || trouble(bodyAssignments[g.id]) === kind).length;
     // A group: 未設定 when its ふつう pool is empty, エラー when it has motions but none can run.
     const groupCount = kind => groups.on ? MOTION_GROUPS.filter(group => {
@@ -279,7 +380,7 @@ export function initRobot() {
     try {
       const wire = toWire(selected, program);
       $('motionStatus').textContent = program.mode
-        ? `OK · スケッチのモード ${program.mode}（${MODES[program.mode].name}）· 動きはArduino側の設定で決まります`
+        ? `OK · スケッチのモード ${program.mode}（${MODES[program.mode].name}）${program.tempo !== 100 ? `· 速さ ${program.tempo}%` : ''} · 動きはArduino側の設定で決まります`
         : `OK · 命令 ${program.ops.length} 個 · 1周 ${program.totalWait} ミリ秒 · ${program.loop ? 'くり返す' : '1回だけ'}`;
       $('motionStatus').className = 'small ok'; $('motionWire').textContent = wire; $('motionRun').disabled = false;
       const problem = unsupported(selected);
@@ -300,7 +401,10 @@ export function initRobot() {
   };
 
   // ---------- running a command ----------
-  function execute(command, source) {
+  // fromIdle: an idle motion (above); anything else ends lying down and the wait to stop an idle loop.
+  function execute(command, source, {fromIdle = false} = {}) {
+    clearTimeout(idle.stopTimer); idle.stopTimer = null;
+    if (!fromIdle) idle.down = false;
     if (command === 'STOP') {
       current = {command: 'STOP', source};
       send('STOP');
@@ -320,24 +424,34 @@ export function initRobot() {
   function renderStatus() {
     $('runCommand').textContent = current.command;
     $('runCommand').dataset.stop = String(current.command === 'STOP');
+    $('runCommand').dataset.long = String(current.command.length > 4);
     $('runSource').textContent = `${current.command === 'STOP' ? '停止中' : caption(current.command)} · ${current.source}`;
     if (randomReady) renderRandom();
-    for (const b of $('commandPad').children) b.setAttribute('aria-pressed', String(b.dataset.command === current.command));
+    for (const b of $('commandPad').querySelectorAll('button[data-command]')) b.setAttribute('aria-pressed', String(b.dataset.command === current.command));
     markRunning();
   }
-  $('commandPad').replaceChildren(...[...COMMAND_IDS, 'STOP'].map(id => {
+  // A row per command set (its name, then short labels: H03 = Hype_03, H↑01 = HypeUp_01), then STOP.
+  const padButton = id => {
     const b = document.createElement('button');
-    b.type = 'button'; b.dataset.command = id; b.textContent = id; b.className = id === 'STOP' ? 'danger-soft' : '';
+    b.type = 'button'; b.dataset.command = id; b.textContent = id === 'STOP' ? id : shortLabel(id); b.className = id === 'STOP' ? 'danger-soft' : '';
     b.onclick = () => { setManual(false); cancelSequence(); execute(id, '仮入力'); };
     return b;
-  }));
+  };
+  $('commandPad').replaceChildren(...COMMAND_SETS.map(set => {
+    const row = document.createElement('div');
+    row.className = 'pad-set';
+    const label = document.createElement('span');
+    label.className = 'cmd-set'; label.dataset.prefix = set.prefix; label.textContent = set.prefix;
+    row.append(label, ...setCommands(set.id).map(padButton));
+    return row;
+  }), padButton('STOP'));
 
-  // "A 2 B 1.5 STOP": command, then seconds (default 2). The last command keeps running.
+  // "Hype_03 2 Chill_01 1.5 STOP": command (any case), then seconds (default 2). The last command keeps running.
   function parseSequence(text) {
-    const tokens = text.trim().toUpperCase().split(/[\s,、]+/).filter(Boolean), steps = [];
+    const tokens = text.trim().split(/[\s,、]+/).filter(Boolean), steps = [];
     for (let i = 0; i < tokens.length; i++) {
-      const command = tokens[i];
-      if (![...COMMAND_IDS, 'STOP'].includes(command)) throw new Error(`「${command}」はコマンドではありません`);
+      const command = tokens[i].toUpperCase() === 'STOP' ? 'STOP' : findCommand(tokens[i]);
+      if (!command) throw new Error(`「${tokens[i]}」はコマンドではありません（${COMMAND_SETS.map(s => `${s.prefix}_01`).join('・')} など・STOP）`);
       let seconds = 2;
       if (i + 1 < tokens.length && /^\d+(\.\d+)?$/.test(tokens[i + 1])) seconds = Number(tokens[++i]);
       if (seconds <= 0 || seconds > 60) throw new Error('秒数は0〜60秒です');
@@ -493,7 +607,7 @@ export function initRobot() {
           }
           if (word === 'OK' && kind === 'RUN') setAck(`${letter} を実行中（受信確認）`, 'ok');
           else if (word === 'OK' && kind === 'STOP') setAck('停止（受信確認）', 'ok');
-          else if (word === 'WD' || word === 'BT') { manual.keys.clear(); manual.sent = 'DRIVE 0 0'; renderManual(); setAck('1秒間通信が途切れたため自動停止', 'error'); current = {command: 'STOP', source: 'Arduinoの自動停止'}; lastGuitar = lastPlay = null; renderStatus(); }
+          else if (word === 'WD' || word === 'BT') { manual.keys.clear(); manual.sent = 'DRIVE 0 0'; renderManual(); setAck('1秒間通信が途切れたため自動停止', 'error'); current = {command: 'STOP', source: 'Arduinoの自動停止'}; idle.down = false; lastGuitar = lastPlay = null; renderStatus(); }
           else if (word === 'ERR') setAck(`エラー ${line.slice(4)}`, 'error');
           else if (word === 'READY' && serial.ready) { setAck('再起動しました（電源不足の可能性）', 'error'); current = {command: 'STOP', source: 'Arduino再起動'}; renderStatus(); forgetDefinitions(); syncDefinitions(); }
           renderLink();
@@ -535,7 +649,7 @@ export function initRobot() {
     const wanted = definitions(), letters = Object.keys(wanted).filter(id => stored[id] !== wanted[id] && defining[id] !== wanted[id]);
     if (!letters.length) return;
     for (const id of letters) { defining[id] = wanted[id]; write(wanted[id].replace(/^RUN /, 'DEF ')); }
-    log(`動作コードを覚えさせています：${letters.join(', ')}`);
+    log(`動作コードを覚えさせています（${letters.length}個）`);
   }
   function defineSoon() { clearTimeout(defineTimer); defineTimer = setTimeout(syncDefinitions, 600); }
   // OK DEF <letter>: the board keeps what was sent for that letter.
@@ -643,7 +757,8 @@ export function initRobot() {
       if (next?.id === activeStyle?.id && next?.body === activeStyle?.body) return;
       activeStyle = next;
       for (const row of $('styleRows').children) {
-        const on = row.dataset.group ? MOTION_GROUPS.find(g => g.id === row.dataset.group).styles.includes(activeStyle?.id) : row.dataset.style === activeStyle?.id;
+        const group = MOTION_GROUPS.find(g => g.id === row.dataset.group); // none for the idle row
+        const on = row.dataset.group ? !!group?.styles.includes(activeStyle?.id) : row.dataset.style === activeStyle?.id;
         row.dataset.active = String(on);
         row.dataset.body = String(on && activeStyle.body);
       }
@@ -659,13 +774,15 @@ export function initRobot() {
       return motion ?? command;
     },
     // {on, pools}: a copy of the motion groups; onGroups(fn) calls fn with it after each change.
-    groups() { return {on: groups.on, pools: Object.fromEntries(MOTION_GROUPS.map(g => [g.id, {normal: [...groups.pools[g.id].normal], body: [...groups.pools[g.id].body]}]))}; },
+    groups() { return {on: groups.on, pools: Object.fromEntries(MOTION_GROUPS.map(g => [g.id, {normal: [...groups.pools[g.id].normal], body: [...groups.pools[g.id].body]}])), idle: [...groups.idle]}; },
     onGroups(fn) { groupListeners.push(fn); },
     // Called with every live decision; sends only on change and only when linked.
-    fromGuitar(command) {
+    // silent: the input is silent (idle above: a head shake now and then while STOP).
+    fromGuitar(command, {silent = false} = {}) {
       if (manual.on) { lastGuitar = null; return; } // manual drive has the robot
       if (playMode) { lastGuitar = null; return; } // 06 has the robot
-      if (!$('guitarLink').checked) { lastGuitar = null; return; }
+      if (!$('guitarLink').checked) { lastGuitar = null; noteIdle(false); return; }
+      noteIdle(silent && command === 'STOP', '03 奏法');
       if (command === lastGuitar) return;
       lastGuitar = command; cancelSequence();
       const motion = randomFor(command, '03 奏法');
@@ -676,12 +793,16 @@ export function initRobot() {
     },
     // 06 (id 'chord'): the command of the chord being played; sent on change while that
     // play mode is on.
-    fromPlayMode(id, command) {
+    // exact: as it is, never swapped for a random motion (the game's motions); again: run it again even if it is the
+    // one running (a new wrong chord while sitting as low as it goes).
+    // idle: the input is silent and STOP is in effect (true), or a pose the game keeps ('keep'): idle motions now and then.
+    fromPlayMode(id, command, {exact = false, again = false, idle: quiet = false} = {}) {
       if (playMode !== id) return;
       if (manual.on) { lastPlay = null; return; }
-      if (command === lastPlay) return;
+      noteIdle(quiet, PLAY_MODES[id].source);
+      if (command === lastPlay && !again) return;
       lastPlay = command; cancelSequence();
-      const source = PLAY_MODES[id].source, motion = randomFor(command, `${PLAY_MODES[id].section} ${PLAY_MODES[id].what}`);
+      const source = PLAY_MODES[id].source, motion = exact ? command : randomFor(command, `${PLAY_MODES[id].section} ${PLAY_MODES[id].what}`);
       if (!execute(motion, source)) execute('STOP', `${source} ${motion} は実行できないため停止`);
       renderLink();
     },
@@ -722,6 +843,7 @@ export function initRobot() {
     $('randomToggle').setAttribute('aria-pressed', String(random.on));
     $('randomNow').dataset.on = String(!!command);
     $('randomLetter').textContent = command ?? '?';
+    $('randomLetter').dataset.long = String((command ?? '').length > 4);
     $('randomLabel').textContent = command ? `いま実行中（${random.from}の判定 ${random.judged} の代わり）` : 'いま実行中';
     $('randomName').textContent = command ? caption(command) : !random.on ? '止まっています' : manual.on ? '手動操作中は動きません' : '演奏を待っています';
     const source = playMode ? `${PLAY_MODES[playMode].section} の${PLAY_MODES[playMode].what}` : '03 の奏法';
