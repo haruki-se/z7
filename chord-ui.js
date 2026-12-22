@@ -193,7 +193,7 @@ export function initChord({robot, playDemo, stopDemo}) {
     $(id).onchange = e => { if (!commit({...copyChordConfig(config), [key]: Number(e.target.value)})) e.target.setAttribute('aria-invalid', 'true'); };
   };
   field('chordHold', 'hold'); field('chordRelease', 'releaseHold'); field('chordMinScore', 'minScore');
-  $('chordReset').onclick = () => { if (commit(copyChordConfig(DEFAULT_CHORD_CONFIG))) note('06 の設定を初期値に戻しました。'); };
+  $('chordReset').onclick = () => { if (commit(copyChordConfig(DEFAULT_CHORD_CONFIG))) note('コード演奏モードの設定を初期値に戻しました。'); };
 
   // ---------- mode ----------
   // Turned on: the chord being played goes to the robot at once. Turned off (通常演奏モード): a game played on this
@@ -272,7 +272,7 @@ export function initChord({robot, playDemo, stopDemo}) {
     for (const row of $('chordRows').querySelectorAll('[data-i]')) row.classList.toggle('active', !result.silent && Number(row.dataset.i) === listed);
     for (const row of $('chordFallbacks').children)
       row.classList.toggle('active', !result.silent && (row.dataset.fallback === 'other' ? !!chord && listed < 0 : !chord));
-    $('chordBadge').textContent = on ? (sending === 'STOP' ? 'コード入力モード' : `送信中 ${sending}`) : '待機中';
+    $('chordBadge').textContent = on ? (sending === 'STOP' ? 'コード演奏モード' : `送信中 ${sending}`) : '待機中';
     $('chordBadge').classList.toggle('active', on && sending !== 'STOP');
   }
 

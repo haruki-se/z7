@@ -151,6 +151,10 @@ test('game motions: saved choices are kept only for known commands ("" = none)',
   assert.deepEqual(normalizeRewards({clear: 'Chill_04', miss: '', combo1: 'Nope_01'}, ids), {...DEFAULT_REWARDS, clear: 'Chill_04', miss: ''});
   assert.deepEqual(normalizeRewards(null, ids), {...DEFAULT_REWARDS});
   assert.equal(normalizeRewards({miss: 'Chill_04'}, ['Chill_04']).miss, DEFAULT_REWARDS.miss, 'the first default for a miss moves on');
+  // The HypeUp rewards (until 2026-12-22) travel now: saved as the defaults they were, they take Game_08-10, which stay in place.
+  assert.deepEqual(normalizeRewards({combo2: 'HypeUp_05', combo3: 'HypeUp_06', clear: 'HypeUp_01'}, ['HypeUp_01', 'HypeUp_05', 'HypeUp_06']), {...DEFAULT_REWARDS});
+  assert.deepEqual([DEFAULT_REWARDS.combo2, DEFAULT_REWARDS.combo3, DEFAULT_REWARDS.clear], ['Game_08', 'Game_09', 'Game_10']);
+  assert.equal(normalizeRewards({combo2: 'HypeUp_06'}, ['HypeUp_06']).combo2, 'HypeUp_06', 'another HypeUp chosen is kept');
 });
 test('misses in a row: a tilt, then a step lower each time (up to the 5th step), standing up on the next right chord', () => {
   const choices = {...DEFAULT_REWARDS};

@@ -27,6 +27,7 @@ export const DEFAULT_MOTION_GROUPS = Object.freeze({on: true, pools: DEFAULT_GRO
 
 // Saved groups (any shape) -> {on, pools, idle} with every group and both pools: commands only, each once, in
 // command order (COMMAND_IDS). A missing pool takes its default; a pool saved empty stays empty.
+const OLD_DEFAULT_POOLS = Object.freeze({'intense:body': Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `HypeUp_0${n}`))});
 export function normalizeMotionGroups(saved) {
   const clean = list => COMMAND_IDS.filter(id => list.includes(id));
   const pools = {};
@@ -34,7 +35,9 @@ export function normalizeMotionGroups(saved) {
     pools[g.id] = {};
     for (const kind of ['normal', 'body']) {
       const list = saved?.pools?.[g.id]?.[kind];
-      pools[g.id][kind] = Array.isArray(list) ? clean(list) : [...DEFAULT_GROUP_POOLS[g.id][kind]];
+      // A saved pool still equal to a default of before takes the default of now (HypeUp_10-14 came on 2026-12-22).
+      const before = OLD_DEFAULT_POOLS[`${g.id}:${kind}`];
+      pools[g.id][kind] = Array.isArray(list) && !(before && list.join() === before.join()) ? clean(list) : [...DEFAULT_GROUP_POOLS[g.id][kind]];
     }
   }
   const idle = Array.isArray(saved?.idle) ? clean(saved.idle) : [...DEFAULT_IDLE_POOL];

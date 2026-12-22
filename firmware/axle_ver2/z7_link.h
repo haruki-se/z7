@@ -3,7 +3,7 @@
 //  z7_link.h：axle_ver2 をブラウザ（Guitar Motion Lab）から動かすための受信部
 //
 //  ブラウザは servo_runner と同じ形式で送ってきます（1行1命令）。
-//    HELLO                  → READY axle_ver2 12  （2 ＝ ボディ揺らし、3 ＝ k キー（歩いて前進）、4 ＝ j キーとコマンド I〜Z、5 ＝ v キー（歩いて後退）、6 ＝ h キー（片手を挙げる）、7 ＝ 動作コード（角度・車輪・待つ）、8 ＝ DRIVE（WASD の手動操作）、9 ＝ モード a（ボディ揺らしだけ）、10 ＝ 動作コードの揺らし（S）、11 ＝ 名前のコマンド（Hype_01 など）とモードの速さ、12 ＝ 動作コードのボディの角度（B）に対応した版）
+//    HELLO                  → READY axle_ver2 13  （2 ＝ ボディ揺らし、3 ＝ k キー（歩いて前進）、4 ＝ j キーとコマンド I〜Z、5 ＝ v キー（歩いて後退）、6 ＝ h キー（片手を挙げる）、7 ＝ 動作コード（角度・車輪・待つ）、8 ＝ DRIVE（WASD の手動操作）、9 ＝ モード a（ボディ揺らしだけ）、10 ＝ 動作コードの揺らし（S）、11 ＝ 名前のコマンド（Hype_01 など）とモードの速さ、12 ＝ 動作コードのボディの角度（B）、13 ＝ くり返す動作コードを始めるとき脚を1回分の終わりの姿勢へそろえる版）
 //    <名前> はコマンドの名前（英数字と _ で15文字まで。ブラウザは Hype_01・HypeUp_01・Chill_01・ChillUp_01・Groove_01・GrooveUp_01 など）
 //    RUN <名前> <0|1> M<キー>[:<速さ>] → OK RUN <名前> 1   （キー b / w / s / z / k / j / v / h のモードを開始。別のモード中なら切り替え）
 //                              キーの前に a を付けると（Mab など）ボディも揺らす。キー操作の ab と同じ
@@ -55,7 +55,7 @@ void z7Drive(int forward, int turn);            // 手動操作（DRIVE）。for
 
 const char Z7_MODES[] = "bwszkjvh";          // ブラウザから受け付けるモード（増やすときは motion.js の MODES にも追加）
 const char Z7_LINE_START[] = "DHRS";     // ブラウザの命令の頭文字（DEF・HELLO・HB・RUN・STOP）
-#define Z7_READY "READY axle_ver2 12"     // 版を上げたら motion.js の FIRMWARE と check_sketch.py も確認
+#define Z7_READY "READY axle_ver2 13"     // 版を上げたら motion.js の FIRMWARE と check_sketch.py も確認
 const uint8_t Z7_NAME_MAX = 15;           // コマンドの名前の長さ（英数字と _）
 const unsigned long Z7_WATCHDOG_MS = 1000;
 

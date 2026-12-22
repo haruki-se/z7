@@ -1,5 +1,5 @@
 // 05 演奏（奏法アイコン → コマンド）/ コマンド（動き）の動作コード / 仮入力 / 手動操作（WASD） / ランダム動作 / Arduino・ESP32 (Web Serial / Web Bluetooth)
-import {COMMAND_IDS, COMMAND_SETS, DEFAULT_PROGRAMS, FIRMWARE, LETTERS, LETTER_PROGRAMS, MODES, REPLACED_DEFAULTS, REPLACED_GAME_PROGRAMS, canDrive, commandSet, driveLine, findCommand, firmwareProblem, idleRole, isEmptyProgram, loopMs, parseMotionCode, renamedCommand, setCommands, shortLabel, storesPrograms, toWire} from './motion.js';
+import {COMMAND_IDS, COMMAND_SETS, DEFAULT_PROGRAMS, FIRMWARE, LETTERS, LETTER_PROGRAMS, MODES, REPLACED_DEFAULTS, REPLACED_PROGRAMS, canDrive, commandSet, driveLine, findCommand, firmwareProblem, idleRole, isEmptyProgram, loopMs, parseMotionCode, renamedCommand, setCommands, shortLabel, storesPrograms, toWire} from './motion.js';
 import {motionDiagram} from './diagram.js';
 import {every} from './clock.js';
 import {DEFAULT_GROUP_POOLS, MOTION_GROUPS, MotionPicker, groupOf, normalizeMotionGroups, poolFor} from './motion-groups.js';
@@ -19,7 +19,7 @@ const sameMotion = (a, b) => { const p = parseMotionCode(a), q = parseMotionCode
 const HEARTBEAT_MS = 300;
 // Play mode: 06 takes the robot over from the 03 judgements (see setPlayMode). (07's scale mode was removed on 2026-12-18.)
 const PLAY_MODES = {
-  chord: {name: 'コード入力モード', source: 'コード判定', section: '06', what: 'コード'}
+  chord: {name: 'コード演奏モード', source: 'コード判定', what: 'コード'}
 };
 // Nordic UART service, as advertised by firmware/axle_ver2 on an ESP32 (z7_link.h).
 const NUS = {service: '6e400001-b5a3-f393-e0a9-e50e24dcca9e', rx: '6e400002-b5a3-f393-e0a9-e50e24dcca9e', tx: '6e400003-b5a3-f393-e0a9-e50e24dcca9e'};
@@ -103,8 +103,9 @@ export function initRobot() {
         const saved = JSON.parse(current);
         for (const id of COMMAND_IDS) {
           const code = saved[id]?.code;
-          // An empty saved slot takes its default if it has one; so does a default replaced since (the game's reactions).
-          if ((REPLACED_GAME_PROGRAMS[id] ?? []).some(old => typeof code === 'string' && sameMotion(code, old))) continue;
+          // An empty saved slot takes its default if it has one; so does a default replaced since (the game's reactions,
+          // HypeUp until 2026-12-22).
+          if ((REPLACED_PROGRAMS[id] ?? []).some(old => typeof code === 'string' && sameMotion(code, old))) continue;
           if (typeof code === 'string' && (code.trim() || !DEFAULT_PROGRAMS[id].code)) base[id] = {code, loop: !!saved[id].loop};
         }
       } else {
@@ -251,7 +252,7 @@ export function initRobot() {
   function poolBox(group, kind) {
     const list = groups.pools[group.id][kind], can = list.filter(runnable).length;
     const label = kind === 'body' ? '盛り上がり' : 'ふつう';
-    const note = !list.length ? (kind === 'body' ? 'なし：盛り上がってもふつうの動きから選びます' : 'なし：03 の割り当てのコマンドを送ります')
+    const note = !list.length ? (kind === 'body' ? 'なし：盛り上がってもふつうの動きから選びます' : 'なし：通常演奏モードの割り当てのコマンドを送ります')
       : can < list.length ? `${list.length} 個中 ${can} 個から選びます（${list.length - can} 個は実行できないため飛ばします）` : `${list.length} 個からランダムに1つ`;
     return `<div class="pool-box" data-kind="${kind}">
       <small class="${list.length && !can ? 'e' : ''}">${label}：${note}</small>
@@ -557,7 +558,7 @@ export function initRobot() {
     const blocked = Object.keys(labels).filter(id => unsupported(id)).sort();
     $('guitarLink03').checked = on;
     const mode = PLAY_MODES[playMode];
-    $('linkStatus').textContent = (manual.on ? '手動操作中：判定は送りません' : mode ? `${mode.name}中：03 の判定は送らず、${mode.section} の${mode.what}の判定を送ります → ${lastPlay ?? '待機'}` : !on ? '送信オフ（チェックで05のサーボへ送信）' : !connected ? '送信オン・Arduino未接続' : `送信中 → ${lastGuitar ?? '待機'}（${$('arduinoAck').textContent}）`)
+    $('linkStatus').textContent = (manual.on ? '手動操作中：判定は送りません' : mode ? `${mode.name}中：奏法の判定は送らず、${mode.what}の判定を送ります → ${lastPlay ?? '待機'}` : !on ? '送信オフ（チェックで05のサーボへ送信）' : !connected ? '送信オン・Arduino未接続' : `送信中 → ${lastGuitar ?? '待機'}（${$('arduinoAck').textContent}）`)
       + (blocked.length ? ` ／ ⚠ ${blocked.map(id => `${id}（${labels[id]}）`).join('・')}は ${serial.firmware} で動きません（代わりにSTOP）` : '');
     $('linkStatus').dataset.on = String(on && connected);
     $('linkStatus').dataset.warn = String(blocked.length > 0);
@@ -782,10 +783,10 @@ export function initRobot() {
       if (manual.on) { lastGuitar = null; return; } // manual drive has the robot
       if (playMode) { lastGuitar = null; return; } // 06 has the robot
       if (!$('guitarLink').checked) { lastGuitar = null; noteIdle(false); return; }
-      noteIdle(silent && command === 'STOP', '03 奏法');
+      noteIdle(silent && command === 'STOP', '奏法');
       if (command === lastGuitar) return;
       lastGuitar = command; cancelSequence();
-      const motion = randomFor(command, '03 奏法');
+      const motion = randomFor(command, '奏法');
       // A command that cannot run (an error in its code, or not supported by the connected sketch)
       // must not leave the previous motion running on the robot.
       if (!execute(motion, 'ギター判定')) execute('STOP', `ギター判定 ${motion} は実行できないため停止`);
@@ -802,7 +803,7 @@ export function initRobot() {
       noteIdle(quiet, PLAY_MODES[id].source);
       if (command === lastPlay && !again) return;
       lastPlay = command; cancelSequence();
-      const source = PLAY_MODES[id].source, motion = exact ? command : randomFor(command, `${PLAY_MODES[id].section} ${PLAY_MODES[id].what}`);
+      const source = PLAY_MODES[id].source, motion = exact ? command : randomFor(command, PLAY_MODES[id].what);
       if (!execute(motion, source)) execute('STOP', `${source} ${motion} は実行できないため停止`);
       renderLink();
     },
@@ -819,7 +820,7 @@ export function initRobot() {
       const leftBy = before ? PLAY_MODES[before].source : 'ギター判定';
       if (current.command !== 'STOP' && current.source === leftBy) execute('STOP', next ? `${PLAY_MODES[next].name}開始` : `${PLAY_MODES[before].name}終了`);
       if (before && next) log(`${PLAY_MODES[before].name}：オフ`);
-      log(next ? `${PLAY_MODES[next].name}：オン（03 の判定は送らず、${PLAY_MODES[next].section} の${PLAY_MODES[next].what}の判定を送る）` : `${PLAY_MODES[before].name}：オフ`);
+      log(next ? `${PLAY_MODES[next].name}：オン（奏法の判定は送らず、${PLAY_MODES[next].what}の判定を送る）` : `${PLAY_MODES[before].name}：オフ`);
       renderLink();
       playModeListeners.forEach(fn => fn(playMode));
     },
@@ -846,7 +847,7 @@ export function initRobot() {
     $('randomLetter').dataset.long = String((command ?? '').length > 4);
     $('randomLabel').textContent = command ? `いま実行中（${random.from}の判定 ${random.judged} の代わり）` : 'いま実行中';
     $('randomName').textContent = command ? caption(command) : !random.on ? '止まっています' : manual.on ? '手動操作中は動きません' : '演奏を待っています';
-    const source = playMode ? `${PLAY_MODES[playMode].section} の${PLAY_MODES[playMode].what}` : '03 の奏法';
+    const source = playMode ? PLAY_MODES[playMode].what : '奏法';
     $('randomStatus').textContent = !count ? '動かせる動きがありません（05 の動作コードと接続中のスケッチを確認してください）'
       : random.on ? `${source}の判定が変わるたびに、05 の ${count} 個の動きからランダムに選んで送ります（無音は STOP）。${serial.writer ? '' : '（未接続：送信はしません）'}`
       : `オンにすると、演奏で判定されたコマンドの代わりに、05 の ${count} 個の動きからランダムに選んだ動きを送ります。`;

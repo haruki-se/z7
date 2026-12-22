@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" class="compact">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -15,16 +15,20 @@
     <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="brand-name">Z7B</span>
   </a>
-  <!-- The two modes. The mode on screen is the one that moves the robot (コード入力 = 06's chord mode). -->
+  <!-- The two modes. The mode on screen is the one that moves the robot (コード演奏 = the chord card's chord mode). -->
   <nav id="modeSwitch" class="topnav mode-switch" aria-label="モード">
     <i class="glide" aria-hidden="true"></i>
     <button type="button" data-mode="play" aria-pressed="true"><span>1</span><b>通常演奏</b></button>
-    <button type="button" data-mode="chord" aria-pressed="false"><span>2</span><b>コード入力</b></button>
+    <button type="button" data-mode="chord" aria-pressed="false"><span>2</span><b>コード演奏</b></button>
   </nav>
+  <!-- ⚙: straight to the settings (the 演奏とコマンドの動作 card, marked with the same gear). -->
+  <button type="button" id="settingsButton" class="gear-button" aria-label="設定（演奏とコマンドの動作）へ移動" title="設定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
   <span class="tag">Graduation research · Prototype</span>
 </header>
 
 <main id="main">
+<!-- Says which mode the page switched to (app.js showMode). -->
+<p id="modeToast" class="mode-toast" role="status" aria-live="polite"></p>
 
 <div class="hero">
   <h1>Z7B-<wbr>ラジコンで動かすギター</h1>
@@ -36,7 +40,7 @@
     </button>
     <button type="button" class="mode-card" data-mode="chord" aria-pressed="false">
       <span class="mode-kicker">Mode 2</span>
-      <strong>コード入力モード</strong>
+      <strong>コード演奏モード</strong>
       <small>ストロークしたコード（和音）を判定して、コードごとに決めた動きを送ります。コード進行の練習ゲームもここで遊べます。</small>
     </button>
   </div>
@@ -80,8 +84,8 @@
   <div class="input-col">
   <div class="subhead first"><h3>Arduino / ESP32</h3><span class="subhead-note">USB · Bluetooth</span></div>
   <div class="buttons serial-buttons"><button id="serialConnect">USBで接続</button><button id="bleConnect">Bluetoothで接続</button><button id="serialDisconnect" class="ghost" disabled>切断</button></div>
-  <label class="check switch play-only"><input id="guitarLink" type="checkbox"> 奏法の判定コマンド（03）を自動で送る</label>
-  <p class="small chord-only">コード入力モードの間は、接続していればコードのコマンドを自動で送ります。</p>
+  <label class="check switch play-only"><input id="guitarLink" type="checkbox"> 通常演奏モードの判定を自動で送る</label>
+  <p class="small chord-only">コード演奏モードの間は、接続していればコードのコマンドを自動で送ります。</p>
   <p id="serialStatus" class="small" role="status"></p>
   <div id="serialLog" class="serial-log" aria-label="シリアル通信ログ" aria-live="off"></div>
   <div class="subhead"><h3>スピーカーで聴く</h3></div>
@@ -110,7 +114,7 @@
   </div>
   <p id="manualStatus" class="small" role="status"></p>
   </div>
-  <!-- Random motion: the commands judged from the playing (03, or 06 in コード入力モード) are swapped for motions of 05
+  <!-- Random motion: the commands judged from the playing (通常演奏モード, or the chord card in コード演奏モード) are swapped for motions of 05
        picked at random, so nobody knows which one comes. Only the motion running now is shown. -->
   <div class="side-block random">
   <div class="subhead"><h3>ランダム動作</h3><span class="subhead-note">演奏 → ?</span></div>
@@ -129,18 +133,17 @@
 
 <!-- ===== Mode 1: 通常演奏 ===== -->
 <div class="mode-panel" id="panelPlay" data-panel="play">
-<p class="mode-band"><span>Mode 1</span>通常演奏モード<small>奏法の判定 → 動き</small></p>
-
-<section class="module command" id="judge" aria-labelledby="commandTitle">
-  <header class="module-head">
-    <span class="index">03</span>
-    <h2 id="commandTitle">コマンド判定</h2>
+<section class="module fit command" id="judge" aria-labelledby="commandTitle">
+  <header class="module-head mode-head">
+    <span class="mode-tag">Mode 1<small>奏法の判定 → 動き</small></span>
+    <h2 id="commandTitle">通常演奏モード</h2>
     <p class="module-lede">奏法を判定して、割り当てたコマンドを出します。「この判定を Arduino へ送る」をオンにすると、ラジコンが演奏に合わせて動きます。</p>
     <div class="head-tools">
       <span class="badge live">Live</span>
-      <button class="fold" type="button" aria-expanded="true" aria-controls="judge" aria-label="コマンド判定を隠す"><i aria-hidden="true"></i></button>
+      <button class="fold" type="button" aria-expanded="true" aria-controls="judge" aria-label="通常演奏モードを隠す"><i aria-hidden="true"></i></button>
     </div>
   </header>
+  <div class="module-body">
   <div class="command-layout">
     <div class="command-main">
       <div class="current" id="current" data-state="silence">
@@ -194,10 +197,11 @@
     <div class="buttons"><button id="measureNoise">無音を2秒測って設定</button><button id="measureFull">思い切り弾いて5秒測って設定</button><button id="resetTuning" class="ghost">初期値に戻す</button></div>
     <p id="tuningStatus" class="small" role="status">設定とコマンドの割り当てはこのブラウザに保存されます。</p>
   </details>
+</div>
 </section>
 
 <!-- 録音 and 04 as one card with two tabs: record a take, then run it (or a file, or the demo) through the judgement. -->
-<section class="module take" id="take" aria-labelledby="takeTitle">
+<section class="module fit take" id="take" aria-labelledby="takeTitle">
   <header class="module-head">
     <span class="index">04</span>
     <h2 id="takeTitle">録音と確認</h2>
@@ -207,6 +211,7 @@
       <button class="fold" type="button" aria-expanded="true" aria-controls="take" aria-label="録音と確認を隠す"><i aria-hidden="true"></i></button>
     </div>
   </header>
+  <div class="module-body">
   <div class="seg-tabs" id="takeTabs" role="tablist" aria-label="録音と確認">
     <button type="button" role="tab" id="tabRec" data-tab="rec" aria-controls="paneRec" aria-selected="true"><i class="rec-dot" aria-hidden="true"></i>演奏を録音</button>
     <button type="button" role="tab" id="tabTake" data-tab="take" aria-controls="paneTake" aria-selected="false" tabindex="-1">演奏を通して確認</button>
@@ -235,25 +240,26 @@
     </div>
   </div>
   </div>
+</div>
 </section>
 
 </div>
 
-<!-- ===== Mode 2: コード入力 ===== -->
+<!-- ===== Mode 2: コード演奏 ===== -->
 <div class="mode-panel" id="panelChord" data-panel="chord" hidden>
-<p class="mode-band"><span>Mode 2</span>コード入力モード<small>コードの判定 → 動き</small></p>
-<section class="module chord-card" id="chord" aria-labelledby="chordTitle">
-  <header class="module-head">
-    <span class="index">06</span>
-    <h2 id="chordTitle">コードで動かす</h2>
+<section class="module fit chord-card" id="chord" aria-labelledby="chordTitle">
+  <header class="module-head mode-head">
+    <span class="mode-tag">Mode 2<small>コードの判定 → 動き</small></span>
+    <h2 id="chordTitle">コード演奏モード</h2>
     <p class="module-lede">ストロークしたコード（和音）を判定して、コードごとに決めたコマンドを送ります。一覧のコードとコマンドは自由に変えられ、このブラウザに保存されます。</p>
     <div class="head-tools">
       <span id="chordBadge" class="badge">待機中</span>
-      <button class="fold" type="button" aria-expanded="true" aria-controls="chord" aria-label="コードで動かすを隠す"><i aria-hidden="true"></i></button>
+      <button class="fold" type="button" aria-expanded="true" aria-controls="chord" aria-label="コード演奏モードを隠す"><i aria-hidden="true"></i></button>
     </div>
   </header>
+  <div class="module-body">
   <div class="map-link chord-tab-link">
-    <div><strong>コードで遊ぶ（別タブ）</strong><small>コードの判定・コード入力モードのスイッチ・練習ゲームを別のタブに大きく表示します。音の入力とラジコンの接続はこのタブのままです。</small></div>
+    <div><strong>コードで遊ぶ（別タブ）</strong><small>コードの判定・コード演奏モードのスイッチ・練習ゲームを別のタブに大きく表示します。音の入力とラジコンの接続はこのタブのままです。</small></div>
     <a class="button" href="chord-play.html" target="z7-chord-play">別タブで開く <span aria-hidden="true">↗</span></a>
   </div>
   <details class="drawer chord-fold chord-game-fold" id="chordGameFold"><summary>コード進行で遊ぶ（練習ゲーム）<span class="subhead-note">play</span></summary>
@@ -273,7 +279,7 @@
         <button id="chordDemoStop" type="button" class="ghost" disabled>デモを止める</button>
       </div>
       <p id="chordDemoStatus" class="small" role="status"></p>
-      <p class="small game-mode-note">コード入力モードの間は、奏法の判定（03）の代わりに、ここのコードのコマンドをラジコンへ送ります（接続していれば 03 の送信スイッチに関係なく送ります）。上の「通常演奏」に切り替えると、奏法の判定に戻ります。</p>
+      <p class="small game-mode-note">コード演奏モードの間は、奏法の判定の代わりに、ここのコードのコマンドをラジコンへ送ります（接続していれば通常演奏モードの送信スイッチに関係なく送ります）。上の「通常演奏」に切り替えると、奏法の判定に戻ります。</p>
       <p class="small note">クリーンの音で、コードを鳴らしたまま（ストローク）にすると判定しやすくなります。歪ませた音・カッティング（ブラッシング）・単音はコードになりません。パワーコードは3度がないので、メジャーかマイナーかは決まりません。</p>
     </div>
     <div class="scale-edit">
@@ -302,21 +308,23 @@
       </details>
     </div>
   </div>
+</div>
 </section>
 </div>
 
 <!-- ===== both modes ===== -->
 <p class="mode-band common"><span>Common</span>両方のモードで使う動き<small>コマンドと動作コード</small></p>
-<section class="module robot" id="robot" aria-labelledby="robotTitle">
+<section class="module fit robot" id="robot" aria-labelledby="robotTitle">
   <header class="module-head">
     <span class="index index-icon" aria-hidden="true" title="05"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></span>
     <h2 id="robotTitle">演奏とコマンドの動作</h2>
-    <p class="module-lede">両方のモードで使うコマンド（ラジコンの動き）です。「演奏」は 03 で判定する奏法、「コマンド」はラジコンの動きです。コマンドは作った演奏ごとの名前で、激しい演奏用が Hype、落ち着いた演奏用が Chill、カッティング用が Groove、それぞれの盛り上がり用（ボディを揺らす）が HypeUp・ChillUp・GrooveUp です（小さな枠では H03・H↑01 のように略します）。演奏ごとに、ふつうのときと盛り上がったときに送るコマンドを選びます。コマンドには「動作コード」を書いておくと、そのコマンドが出たときに Arduino へ送られてサーボが動きます。ギターがなくても、仮入力でコマンドを出せます。</p>
+    <p class="module-lede">両方のモードで使うコマンド（ラジコンの動き）です。「演奏」は通常演奏モードで判定する奏法、「コマンド」はラジコンの動きです。コマンドは作った演奏ごとの名前で、激しい演奏用が Hype、落ち着いた演奏用が Chill、カッティング用が Groove、それぞれの盛り上がり用（ボディを揺らす）が HypeUp・ChillUp・GrooveUp です（小さな枠では H03・H↑01 のように略します）。演奏ごとに、ふつうのときと盛り上がったときに送るコマンドを選びます。コマンドには「動作コード」を書いておくと、そのコマンドが出たときに Arduino へ送られてサーボが動きます。ギターがなくても、仮入力でコマンドを出せます。</p>
     <div class="head-tools">
       <span id="serialBadge" class="badge">未接続</span>
       <button class="fold" type="button" aria-expanded="true" aria-controls="robot" aria-label="演奏とコマンドの動作を隠す"><i aria-hidden="true"></i></button>
     </div>
   </header>
+  <div class="module-body">
   <div class="style-strip">
     <div class="style-top"><h3>演奏と動き</h3><label class="check switch group-switch"><input id="groupOn" type="checkbox"> 3つに分けてランダムに動かす</label><div id="styleStatus" class="style-status" role="status"></div></div>
     <div class="style-list">
@@ -327,7 +335,7 @@
   </div>
   <div class="robot-layout">
     <div class="pane pane-list">
-      <h3 class="pane-title">コマンド（動き） <span>65</span></h3>
+      <h3 class="pane-title">コマンド（動き） <span>73</span></h3>
       <div id="cmdTabs" class="cmd-tabs" role="tablist" aria-label="編集するコマンド"></div>
     </div>
     <div class="pane editor">
@@ -362,6 +370,7 @@
       </div>
     </div>
   </div>
+</div>
 </section>
 
 </main>

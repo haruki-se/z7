@@ -49,6 +49,13 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 84px; -webkit-text-size-adjust: 100%; }
 html { background: var(--paper); }
+/* The main page and 「コードで遊ぶ」 drawn at 80 % on wide screens, so a window shows more at the browser's 100 %
+   (the browser's own zoom still works on top). Phones keep their size. */
+@media (min-width: 900px) {
+  html.compact { zoom: .8; }
+  /* the same width on screen as at 100 % (1440 / .8) */
+  html.compact main, html.compact .footer { max-width: 1800px; }
+}
 body {
   margin: 0;
   position: relative;
@@ -146,10 +153,21 @@ a { color: inherit; }
 .topnav button b { font-weight: 700; }
 .topnav button span { font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); transition: color .25s var(--ease); }
 .topnav button:focus-visible { outline: 2px solid var(--tint); outline-offset: -2px; }
-.topnav button[aria-pressed=true] { color: var(--tint); }
-.topnav button[aria-pressed=true] span { color: color-mix(in srgb, var(--tint) 65%, transparent); }
+.topnav button[aria-pressed=true] { color: var(--theme); }
+.topnav button[aria-pressed=true] span { color: color-mix(in srgb, var(--theme) 65%, transparent); }
+.topnav .glide { background: linear-gradient(color-mix(in srgb, var(--theme) 10%, #ffffffe6), color-mix(in srgb, var(--theme) 6%, #ffffffb8)); }
 @media (max-width: 380px) { .topbar .topnav button { padding: 8px 10px; } }
 @media (prefers-reduced-motion: reduce) { .topnav .glide { transition: none; } }
+/* ⚙: to the settings card (app.js) */
+.gear-button {
+  flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-edge), var(--glass-shadow); color: var(--ink-2);
+}
+.gear-button svg { width: 20px; height: 20px; transition: transform .6s var(--spring); }
+.gear-button:hover:not(:disabled) { background: var(--glass-strong, var(--glass)); color: var(--ink); box-shadow: var(--glass-edge), var(--glass-shadow); }
+.gear-button:hover svg, .gear-button:focus-visible svg { transform: rotate(60deg); }
+.gear-button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
 .tag { padding: 8px 14px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
 
 /* ---------- page ---------- */
@@ -193,9 +211,59 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 var(--gutter) 40px; }
 }
 .mode-band span { font-family: var(--font-mono); font-size: 11px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--band, var(--signal)); }
 .mode-band small { font-family: var(--font-sans); font-size: 12.5px; font-weight: 400; color: var(--muted); }
-#panelChord .mode-band { --band: var(--tint); }
 .mode-band.common { --band: var(--faint); }
 .mode-panel[hidden] { display: none; }
+/* ---------- the two modes' colour: 通常演奏 green, コード演奏 blue ----------
+   --theme is a registered colour, so the whole page (light, bar, cards) eases from one mode's colour to the other's. */
+@property --theme { syntax: "<color>"; inherits: true; initial-value: #1f9e4a; }
+body { --theme: var(--signal); transition: --theme .7s var(--ease); }
+body[data-mode=chord] { --theme: var(--tint); }
+/* a wash of the mode's colour over the ambient light */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(70vmax 46vmax at 50% -8%, color-mix(in srgb, var(--theme) 22%, transparent), transparent 70%),
+    linear-gradient(color-mix(in srgb, var(--theme) 5%, transparent), transparent 55%);
+}
+/* the mode's card: a ring and a faint wash of its colour, a tag above the title */
+.mode-panel .module {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--theme) 9%, #ffffffa6), color-mix(in srgb, var(--theme) 3%, #ffffff52));
+  box-shadow: var(--glass-edge), inset 0 0 0 1.5px color-mix(in srgb, var(--theme) 40%, transparent), 0 12px 40px color-mix(in srgb, var(--theme) 16%, transparent);
+}
+.module-head.mode-head { grid-template-columns: minmax(0, 1fr) auto; }
+.module-head.mode-head .mode-tag { grid-column: 1; grid-row: 1; }
+.module-head.mode-head h2 { grid-column: 1; grid-row: 2; padding-top: 0; font-size: clamp(24px, 2.4vw, 34px); }
+.module-head.mode-head .module-lede { grid-column: 1 / -1; grid-row: 3; }
+.module-head.mode-head .head-tools { grid-column: 2; grid-row: 1 / span 2; align-self: start; justify-self: end; margin-top: 0; }
+.mode-tag {
+  display: inline-flex; align-items: center; gap: 10px; justify-self: start;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--theme);
+}
+.mode-tag::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px color-mix(in srgb, var(--theme) 20%, transparent); }
+.mode-tag small { font-family: var(--font-sans); font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
+/* the panel coming in: from the right going to Mode 2, from the left going back to Mode 1 (app.js sets --from) */
+.mode-panel.entering { animation: panel-in .5s var(--ease) both; }
+@keyframes panel-in { from { opacity: 0; transform: translateX(calc(var(--from, 1) * 36px)); } }
+/* the note on a switch, under the bar */
+.mode-toast {
+  position: fixed; top: 70px; left: 50%; z-index: 55; margin: 0; padding: 10px 20px 10px 16px;
+  display: inline-flex; align-items: center; gap: 10px; white-space: nowrap;
+  border-radius: 999px; font-size: 14px; font-weight: 700; color: #fff;
+  background: var(--theme); box-shadow: 0 10px 30px color-mix(in srgb, var(--theme) 40%, transparent);
+  opacity: 0; transform: translate(-50%, -12px) scale(.96); pointer-events: none;
+  transition: opacity .3s var(--ease), transform .45s var(--spring);
+}
+.mode-toast::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.mode-toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.mode-toast:empty { display: none; }
+/* the settings card, once reached by ⚙ */
+.module.flash { animation: card-flash 1.4s var(--ease); }
+@keyframes card-flash { 0%, 40% { box-shadow: var(--glass-edge), 0 0 0 3px color-mix(in srgb, var(--tint) 55%, transparent), var(--glass-shadow); } }
+@media (prefers-reduced-motion: reduce) {
+  body { transition: none; }
+  .mode-panel.entering, .module.flash { animation: none; }
+  .mode-toast { transition: none; }
+}
 body[data-mode=chord] .play-only, body[data-mode=play] .chord-only { display: none; }
 
 /* ---------- modules ---------- */
@@ -205,8 +273,17 @@ body[data-mode=chord] .play-only, body[data-mode=play] .chord-only { display: no
   backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-edge), var(--glass-shadow);
   border-radius: var(--radius-lg);
-  padding: clamp(22px, 2.6vw, 40px);
+  --pad: clamp(22px, 2.6vw, 40px);
+  padding: var(--pad);
   margin-top: 16px;
+}
+/* 03, 04, 06 and the common card: as tall as 01 (app.js keeps --card-h at 01's height); the rest scrolls inside */
+.module.fit { display: flex; flex-direction: column; height: var(--card-h, auto); }
+.module.fit.folded { height: auto; }
+.module.fit > .module-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 0 var(--pad) var(--pad);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 /* the specular rim: light caught on the top-left and bottom-right edges of the glass */
 .module::before {
@@ -1023,6 +1100,8 @@ textarea { font: 13.5px/1.8 var(--font-mono); padding: 14px 16px; resize: vertic
   body { font-size: 14px; }
   .topbar { gap: 12px; }
   .topbar .tag, .brand-name { display: none; }
+  .gear-button { margin-left: auto; }
+  .mode-toast { top: 64px; }
   .brand { padding: 9px 12px; }
   .topnav {
     position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 60;
@@ -1089,6 +1168,8 @@ textarea { font: 13.5px/1.8 var(--font-mono); padding: 14px 16px; resize: vertic
 .pad-set { display: grid; grid-template-columns: 68px repeat(11, minmax(0, 1fr)); gap: 3px; align-items: center; margin-bottom: 4px; }
 .pad-set .cmd-set { grid-column: auto; margin: 0; padding-left: 6px; }
 .pad-set .cmd-set { font: 700 10.5px var(--font-mono); color: var(--set, var(--ink)); }
+/* a set of more than 11 (HypeUp: 14) goes on in a second row, under its commands, not under its name */
+.pad-set:has(> button:nth-of-type(12)) .cmd-set { grid-row: span 2; align-self: start; padding-top: 8px; }
 .command-pad .pad-set button {
   min-width: 0; min-height: 30px; padding: 0; border-radius: 7px; border: 1px solid transparent; box-shadow: none;
   font: 700 10px var(--font-mono); letter-spacing: -.03em; color: var(--set, var(--ink));

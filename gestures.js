@@ -63,7 +63,7 @@ export const DEFAULT_GESTURE_CONFIG = Object.freeze({
   // (the take replayed 1.8x faster, a 0.13 s grid: 4.7 per second found, 0% built up at a line of 7, 5 or 4.5).
   // At 4 the take stays ふつう at its own speed and builds up 1.6x (55%) and 1.8x faster (84%).
   intenseBodyRate: 4, calmBodyRate: 3, cuttingBodyRate: 4,
-  // Default commands (motion.js DEFAULT_PROGRAMS): intense Hype_03 爪とぎ / built up HypeUp_01 4本同時に上下＋揺らし,
+  // Default commands (motion.js DEFAULT_PROGRAMS): intense Hype_03 爪とぎ / built up HypeUp_01 全力疾走 (4本同時に上下＋揺らし until 2026-12-22),
   // quiet Chill_01 ボディ揺らしだけ (also when fast: its motion is already the smallest), calm Chill_03 ふみふみ /
   // ChillUp_01 伸び, cutting Groove_02 お尻ふりふり / GrooveUp_02 じゃれる (until 2026-12-21 the letters J D B I A M X).
   // (05's motion groups, on by default, pick from pools instead.)

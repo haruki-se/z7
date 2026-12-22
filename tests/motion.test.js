@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BODY, BODY_DRIVE, COMMAND_IDS, COMMAND_SETS, DEFAULT_PROGRAMS, KEPT_MOTIONS, LETTERS, LETTER_NAMES, LETTER_PROGRAMS, NEW_PROGRAMS, keptCommand, MAX_LINE, MODES, REPLACED_DEFAULTS, MotionPlayer, commandParts, commandSet, findCommand, firmwareProblem, isEmptyProgram, loopMs, parseMotionCode, renamedCommand, setCommands, shortLabel, stepPose, storesPrograms, toWire, canDrive, driveLine, REPLACED_GAME_PROGRAMS, idleRole, STANCE} from '../motion.js';
+import {BODY, BODY_DRIVE, COMMAND_IDS, COMMAND_SETS, DEFAULT_PROGRAMS, KEPT_MOTIONS, LETTERS, LETTER_NAMES, LETTER_PROGRAMS, NEW_PROGRAMS, keptCommand, MAX_LINE, MODES, REPLACED_DEFAULTS, MotionPlayer, commandParts, commandSet, findCommand, firmwareProblem, isEmptyProgram, loopMs, parseMotionCode, renamedCommand, setCommands, shortLabel, stepPose, storesPrograms, toWire, canDrive, driveLine, REPLACED_GAME_PROGRAMS, REPLACED_PROGRAMS, HYPE_UP_PROGRAMS, idleRole, STANCE, startPose, START_POSE_MS, FIRMWARE} from '../motion.js';
 import {DEFAULT_GROUP_POOLS} from '../motion-groups.js';
+const GAME_REWARDS = ['Game_08', 'Game_09', 'Game_10'];
 
 // Mirrors parseToken() in firmware/servo_runner/servo_runner.ino (and z7ParseOp() in firmware/axle_ver2/z7_link.h).
 const FIRMWARE_TOKEN = /^(D(\d+)|A([1-4]|\*):(\d+)(:(\d+))?|W([1-4]|\*):(-?\d+))$/;
@@ -152,10 +153,10 @@ const legDps = code => {
 const maxWheel = code => Math.max(0, ...parseMotionCode(code).ops.filter(o => o.type === 'wheel').map(o => Math.abs(o.speed)));
 test('commands by name: six sets, the motions of before first, 3 new for each style and 6 new for each style built up', () => {
   assert.deepEqual(COMMAND_SETS.map(s => s.prefix), ['Hype', 'HypeUp', 'Chill', 'ChillUp', 'Groove', 'GrooveUp', 'Game', 'Idle']);
-  assert.deepEqual(COMMAND_SETS.map(s => setCommands(s.id).length), [9, 9, 11, 9, 7, 8, 7, 5]);
-  assert.equal(COMMAND_IDS.length, 65);
+  assert.deepEqual(COMMAND_SETS.map(s => setCommands(s.id).length), [9, 14, 11, 9, 7, 8, 10, 5]);
+  assert.equal(COMMAND_IDS.length, 73);
   assert.deepEqual(Object.keys(DEFAULT_PROGRAMS), [...COMMAND_IDS]);
-  assert.deepEqual(COMMAND_SETS.filter(s => s.group).map(s => NEW_PROGRAMS[s.id].length), [3, 6, 3, 6, 3, 6]);
+  assert.deepEqual(COMMAND_SETS.filter(s => s.group).map(s => NEW_PROGRAMS[s.id].length), [3, 11, 3, 6, 3, 6]);  // HypeUp: 6, then all made again (2026-12-22) and 5 more
   assert.deepEqual(commandParts('HypeUp_09'), {set: 'hypeUp', number: 9});
   for (const bad of ['Hype_10', 'Hype_1', 'Chill_12', 'A', 'STOP', null]) assert.equal(commandParts(bad), null, String(bad));
   assert.equal(commandSet('GrooveUp_02').name, 'カッティングの盛り上がり');
@@ -165,14 +166,16 @@ test('commands by name: six sets, the motions of before first, 3 new for each st
   // The letters of before: each is its old motion under a name of the set it was in (the pools of 2026-12-18).
   assert.deepEqual(Object.keys(LETTER_NAMES).sort(), [...LETTERS]);
   assert.equal(new Set(Object.values(LETTER_NAMES)).size, 26);
-  for (const letter of LETTERS) assert.equal(DEFAULT_PROGRAMS[LETTER_NAMES[letter]].code, LETTER_PROGRAMS[letter].code, letter);
+  // D G N (HypeUp_01-03) were made again on 2026-12-22 (the last test): their old motion is the one replaced.
+  for (const letter of LETTERS) assert.equal('DGN'.includes(letter) ? REPLACED_PROGRAMS[LETTER_NAMES[letter]][0] : DEFAULT_PROGRAMS[LETTER_NAMES[letter]].code, LETTER_PROGRAMS[letter].code, letter);
   assert.equal(renamedCommand('J'), 'Hype_03'); assert.equal(renamedCommand('A'), 'ChillUp_01'); assert.equal(renamedCommand('X'), 'GrooveUp_02');
   assert.equal(renamedCommand('STOP'), 'STOP'); assert.equal(renamedCommand('?'), null);
-  assert.equal(new Set(COMMAND_IDS.map(id => DEFAULT_PROGRAMS[id].code.split('：')[0])).size, 65, 'all different names');
+  assert.equal(new Set(COMMAND_IDS.map(id => DEFAULT_PROGRAMS[id].code.split('：')[0])).size, 73, 'all different names');
   for (const set of COMMAND_SETS) for (const id of setCommands(set.id)) {
     const {code, loop} = DEFAULT_PROGRAMS[id], program = parseMotionCode(code, {loop});
     assert.deepEqual(program.errors, [], id);
-    assert((set.group ? program.loop : !program.loop) && !isEmptyProgram(program), id); // the game's and the idle one: once
+    // the game's and the idle ones: once, but for the game's rewards (Game_08-10, played for a while)
+    assert((set.group || GAME_REWARDS.includes(id) ? program.loop : !program.loop) && !isEmptyProgram(program), id);
     assert(/^# [^：\n]+：/.test(code), `${id}: starts with "# <name>：" (its name in 05)`);
     // Every ...Up command swings the body (揺らし, or a mode with a); the new ones of the other sets do not.
     const swings = program.body || !!MODES[program.mode]?.body;
@@ -245,10 +248,11 @@ test('motion set of 2026-12-18: many use the tires, and every one comes back whe
     const {mm, degrees} = endPose(null, 120, REPLACED_DEFAULTS[id][0]);
     assert(mm > 5 || Math.abs(degrees) > 5, `${id}: the old default moved away (${mm.toFixed(0)} mm, ${degrees.toFixed(0)}°)`);
   }
-  // Turning on the spot: G and X turn right and back left; L and V look left and right (letters until 2026-12-21).
-  for (const id of [...'GLVX'].map(letter => LETTER_NAMES[letter]))
-    assert(parseMotionCode(DEFAULT_PROGRAMS[id].code).ops.some(o => o.type === 'wheel' && o.servo === 0 && o.speed > 0) &&
-      parseMotionCode(DEFAULT_PROGRAMS[id].code).ops.some(o => o.type === 'wheel' && o.servo === 0 && o.speed < 0), id);
+  // Turning on the spot: G and X turn right and back left; L and V look left and right (letters until 2026-12-21; G is
+  // no longer HypeUp_02 since 2026-12-22).
+  for (const letter of 'GLVX')
+    assert(parseMotionCode(LETTER_PROGRAMS[letter].code).ops.some(o => o.type === 'wheel' && o.servo === 0 && o.speed > 0) &&
+      parseMotionCode(LETTER_PROGRAMS[letter].code).ops.some(o => o.type === 'wheel' && o.servo === 0 && o.speed < 0), letter);
 });
 test('simulator: a body mode swings the body servo with each pose; other commands return it to the initial angle', () => {
   const player = new MotionPlayer();
@@ -440,7 +444,8 @@ test('idle motions: what each may do to the pose (idleRole)', () => {
 
 test('game reactions: a short tilt, five sitting steps that stay, and standing up', () => {
   const end = code => { const at = [60, 60, 120, 120]; for (const op of parseMotionCode(code, {loop: false}).ops) if (op.type === 'angle') for (const i of op.servo < 0 ? [0, 1, 2, 3] : [op.servo]) at[i] = op.deg; return at; };
-  const game = setCommands('game');
+  const game = setCommands('game').slice(0, 7);
+  assert.deepEqual(setCommands('game'), ['Game_01', 'Game_02', 'Game_03', 'Game_04', 'Game_05', 'Game_06', 'Game_07', ...GAME_REWARDS]);
   assert.deepEqual(game, ['Game_01', 'Game_02', 'Game_03', 'Game_04', 'Game_05', 'Game_06', 'Game_07']);
   for (const id of game) assert(!/車輪/.test(DEFAULT_PROGRAMS[id].code) && !DEFAULT_PROGRAMS[id].loop, id);
   assert.deepEqual(end(DEFAULT_PROGRAMS.Game_01.code), [60, 60, 120, 120], 'the tilt is over in a moment');
@@ -463,5 +468,100 @@ test('game reactions: a short tilt, five sitting steps that stay, and standing u
   for (const id of game) for (const old of REPLACED_GAME_PROGRAMS[id]) {
     assert.equal(parseMotionCode(old, {loop: false}).errors.length, 0, id);
     assert.notEqual(JSON.stringify(parseMotionCode(old).ops), JSON.stringify(parseMotionCode(DEFAULT_PROGRAMS[id].code).ops), id);
+  }
+});
+
+// HypeUp since 2026-12-22: all nine travel (on request: more moving), at full speed or near it, and come back where they
+// started facing the same way, tires stopped. The ones before stay as the game's rewards (in place, no tires), and code
+// saved as one of them takes the default of now.
+test('HypeUp of 2026-12-22: every one travels and comes back; the old in-place ones are the game rewards', () => {
+  const ids = setCommands('hypeUp');
+  assert.deepEqual(ids.map(id => DEFAULT_PROGRAMS[id].code), [...HYPE_UP_PROGRAMS]);
+  for (const id of ids) {
+    const program = parseMotionCode(DEFAULT_PROGRAMS[id].code), speed = [0, 0, 0, 0];
+    let x = 0, y = 0, heading = 0, far = 0;
+    for (const op of program.ops) {
+      if (op.type === 'wheel') for (const s of op.servo < 0 ? [0, 1, 2, 3] : [op.servo]) speed[s] = op.speed;
+      if (op.type === 'wait') for (let t = 0; t < op.ms; t += 5) {
+        const left = (speed[0] + speed[2]) / 2, right = (speed[1] + speed[3]) / 2, dt = Math.min(5, op.ms - t) / 1000;
+        x += Math.cos(heading) * (left + right) / 2 * dt; y += Math.sin(heading) * (left + right) / 2 * dt;
+        heading += (left - right) / 120 * dt; far = Math.max(far, Math.hypot(x, y));
+      }
+    }
+    assert(program.body && !program.mode, `${id}: 揺らし in 動作コード`);
+    assert(Math.max(...program.ops.filter(o => o.type === 'wheel').map(o => Math.abs(o.speed))) >= 90, `${id}: tires near full speed`);
+    // HypeUp_10-14 (asked for later the same day): about 1.5 times as far as the nine before (6-12 cm).
+    assert(far >= (commandParts(id).number >= 10 ? 130 : 60), `${id}: goes ${far.toFixed(0)} mm away`);
+    assert(Math.hypot(x, y) < 1 && Math.abs(heading) < .02 && speed.every(v => v === 0), `${id}: back where it started`);
+  }
+  // 跳ねる, ロデオ and 4本同時に上下＋揺らし (HypeUp_05, 06, 01 until then) are the game's rewards, in place.
+  const before = REPLACED_PROGRAMS;
+  assert.deepEqual(GAME_REWARDS.map(id => DEFAULT_PROGRAMS[id].code), [before.HypeUp_05[0], before.HypeUp_06[0], before.HypeUp_01[0]]);
+  for (const id of GAME_REWARDS) assert(!parseMotionCode(DEFAULT_PROGRAMS[id].code).ops.some(o => o.type === 'wheel'), `${id}: in place`);
+  assert.deepEqual(Object.keys(REPLACED_PROGRAMS), [...Object.keys(REPLACED_GAME_PROGRAMS), ...ids.slice(0, 9), 'HypeUp_13']);
+  for (const id of ids.slice(0, 9)) assert.notEqual(REPLACED_PROGRAMS[id][0], DEFAULT_PROGRAMS[id].code, id);
+});
+test('HypeUp_10 spins fast on the spot both ways; HypeUp_11 walks forward on the diagonal gait while the tires roll', () => {
+  const ops = id => parseMotionCode(DEFAULT_PROGRAMS[id].code).ops;
+  // a spin: the left tires at full speed one way and the right ones the other way, right then left
+  const speeds = [], now = [0, 0, 0, 0];
+  for (const op of ops('HypeUp_10')) {
+    if (op.type === 'wheel') for (const s of op.servo < 0 ? [0, 1, 2, 3] : [op.servo]) now[s] = op.speed;
+    if (op.type === 'wait') speeds.push(now.join());
+  }
+  assert(speeds.includes('100,-100,100,-100') && speeds.includes('-100,100,-100,100'), 'spins right and back left at full speed');
+  // walking: the diagonal pairs (左前+右後, 右前+左後) step forward in turn while the tires roll forward
+  const walk = ops('HypeUp_11'), back = walk.findIndex(o => o.type === 'wheel' && o.speed < 0);
+  assert(walk[0].type === 'wheel' && walk[0].speed === 100);
+  const steps = walk.slice(0, back).filter(o => o.type === 'angle');
+  assert(steps.length >= 16, 'four steps');
+  const forward = o => o.servo === 0 || o.servo === 2 ? o.deg < STANCE[o.servo] : o.deg > STANCE[o.servo];
+  for (let i = 0; i < steps.length; i += 4) {
+    const pose = steps.slice(i, i + 4), lead = pose.filter(forward).map(o => o.servo).sort();
+    assert.deepEqual(lead, i % 8 ? [1, 2] : [0, 3], `step ${i / 4 + 1}: one diagonal pair forward`);
+  }
+});
+// axle_ver2 13: a looping program starts with the legs it does not set before its first 待つ where a loop of it ends,
+// so the pose the command before left does not carry over (on request: HypeUp_03 left the legs arched for HypeUp_04).
+test('starting a looping program brings the legs it does not set right away to its loop-end pose', () => {
+  const p = code => parseMotionCode(code);
+  // tires only (HypeUp_04 駆け回る): all four legs to the stance
+  assert.deepEqual(startPose(p(DEFAULT_PROGRAMS.HypeUp_04.code)), STANCE.map((deg, servo) => ({servo, deg})));
+  // every leg set before the first wait (HypeUp_03 やんのか跳び): nothing to do, the program moves them itself
+  assert.deepEqual(startPose(p(DEFAULT_PROGRAMS.HypeUp_03.code)), []);
+  // legs set only later (HypeUp_10 高速スピン drives first): to their last angle, where the loop ends and starts again
+  assert.deepEqual(startPose(p(DEFAULT_PROGRAMS.HypeUp_10.code)), STANCE.map((deg, servo) => ({servo, deg})));
+  assert.deepEqual(startPose(p('車輪 全部 50\n待つ 300\n角度 1 20 200\n角度 2 100 200\n待つ 300')), [
+    {servo: 0, deg: 20}, {servo: 1, deg: 100}, {servo: 2, deg: 120}, {servo: 3, deg: 120}]);
+  assert.deepEqual(startPose(p('角度 1 30 100\n待つ 300\n角度 1 60 100\n待つ 300')).map(o => o.servo), [1, 2, 3], 'leg 1 is set at once');
+  // once-only programs (sitting steps, idle) go on from where the legs are; modes have their own poses
+  assert.deepEqual(startPose(parseMotionCode(DEFAULT_PROGRAMS.Game_03.code, {loop: false})), []);
+  assert.deepEqual(startPose(parseMotionCode(DEFAULT_PROGRAMS.Idle_01.code, {loop: false})), []);
+  assert.deepEqual(startPose(p('モード ab')), []);
+  // the simulator does the same: HypeUp_03 ends arched, HypeUp_04 brings the legs back to the stance
+  const player = new MotionPlayer();
+  player.run('HypeUp_03', p(DEFAULT_PROGRAMS.HypeUp_03.code), 0);
+  assert.deepEqual(player.update(1000).angles, [80, 40, 100, 140], 'arched');
+  player.run('HypeUp_04', p(DEFAULT_PROGRAMS.HypeUp_04.code), 1000);
+  assert.deepEqual(player.update(1000 + START_POSE_MS).angles, [...STANCE], 'back to the stance');
+  assert.equal(FIRMWARE.axle_ver2.startPoseFrom, 13);
+});
+// Later on 2026-12-22 (on request): the ones that only went forward and back turn as well; two stay straight (01, 11).
+// The straight versions of the five are replaced in saved copies too.
+test('HypeUp: all but 全力疾走 and 歩いて前進 turn somewhere (left and right tires at different speeds)', () => {
+  const turns = id => {
+    const now = [0, 0, 0, 0];
+    return parseMotionCode(DEFAULT_PROGRAMS[id].code).ops.some(op => {
+      if (op.type === 'wheel') for (const s of op.servo < 0 ? [0, 1, 2, 3] : [op.servo]) now[s] = op.speed;
+      return op.type === 'wait' && now[0] + now[2] !== now[1] + now[3];
+    });
+  };
+  assert.deepEqual(setCommands('hypeUp').filter(id => !turns(id)), ['HypeUp_01', 'HypeUp_11']);
+  for (const id of ['HypeUp_05', 'HypeUp_06', 'HypeUp_07', 'HypeUp_09', 'HypeUp_13']) {
+    const straight = REPLACED_PROGRAMS[id].at(-1), now = [0, 0, 0, 0];
+    assert(!parseMotionCode(straight).ops.some(op => {
+      if (op.type === 'wheel') for (const s of op.servo < 0 ? [0, 1, 2, 3] : [op.servo]) now[s] = op.speed;
+      return op.type === 'wait' && now[0] + now[2] !== now[1] + now[3];
+    }), `${id}: the replaced version went straight`);
   }
 });

@@ -93,7 +93,7 @@ export const DEFAULT_CHORD_CONFIG = Object.freeze({
     {root: 2, type: 'min', command: 'Hype_06'},    // Dm  毛を逆立てて後ずさり
     {root: 4, type: '7', command: 'STOP'},         // E7
     {root: 9, type: 'm7', command: 'STOP'},        // Am7
-    {root: 7, type: 'm7', command: 'HypeUp_01'},   // Gm7 4本同時に上下＋揺らし
+    {root: 7, type: 'm7', command: 'HypeUp_01'},   // Gm7 全力疾走 (4本同時に上下＋揺らし until 2026-12-22)
     {root: 0, type: '7', command: 'STOP'}          // C7
   ].map(Object.freeze)),
   other: 'STOP',     // a chord not in the list

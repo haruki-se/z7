@@ -37,6 +37,11 @@ test('default pools: the commands made for each, every command in one pool, ever
   // every command made for playing (not the 06 game's reactions, set Game, or the idle ones, set Idle)
   assert.equal(seen.size, COMMAND_IDS.filter(id => commandSet(id).group).length, 'every command is in a pool');
   assert.deepEqual(DEFAULT_GROUP_POOLS.intense.body.slice(0, 2), ['HypeUp_01', 'HypeUp_02']);
+  // A pool saved as the default of before HypeUp_10-14 (2026-12-22) takes them; one chosen by hand stays as it is.
+  const nine = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `HypeUp_0${n}`);
+  assert.deepEqual(normalizeMotionGroups({pools: {intense: {body: nine}}}).pools.intense.body, [...DEFAULT_GROUP_POOLS.intense.body]);
+  assert.equal(DEFAULT_GROUP_POOLS.intense.body.length, 14);
+  assert.deepEqual(normalizeMotionGroups({pools: {intense: {body: nine.slice(1)}}}).pools.intense.body, nine.slice(1));
   assert.equal(COMMAND_SETS.filter(s => s.group).length, 2 * MOTION_GROUPS.length); // and the game's set
 });
 test('saved groups: unknown commands and repeats dropped, in command order, missing pools take defaults, empty pools stay empty', () => {

@@ -1018,6 +1018,35 @@ void z7StartMode(char key, bool withBody, int tempo) {
 // 動作コードを受けたとき（DEF で覚えたもの、または RUN に付いてきたもの）。同じコマンドでも最初から始める
 //   S 付き（ブラウザの「揺らし」）なら、af・ar と同じリズムでボディを揺らし続ける（揺らし付きの動作コードどうしの
 //   切り替えでは、揺らしを途切れさせない）。S なしならボディは初期角度へ戻す
+//   版13：くり返す動作コードは、最初の「待つ」までに動かさない脚を、1回分の終わりの角度へそろえてから始める
+//   （startProgramPose）。前のコマンドの姿勢（伸び上がったまま・すぼんだままなど）を次の動きへ引きずらない
+const unsigned long START_POSE_MS = 250;  // ブラウザの motion.js START_POSE_MS と同じ
+
+// その脚の1回分の終わりの角度＝動作コードの中のその脚の最後の角度。一度も動かさない脚は初期姿勢。
+// 最初の「待つ」より前に動かす脚は、動作コードがすぐ動かすのでそのまま。1回だけの動作コード（ゲームの座りこみ・
+// 入力待ちなど）は、今の姿勢から続けることがあるのでそろえない
+void startProgramPose(unsigned long now) {
+  if (!program.loop) return;
+  bool early[N] = {false, false, false, false};
+  float target[N];
+  for (int page = 0; page < N; page++) target[page] = initialAngle[PAGE_TO_LEG[page]];
+  bool waited = false;
+  for (uint8_t i = 0; i < program.count; i++) {
+    const Z7Op &op = program.ops[i];
+    if (op.type == 'D') { waited = true; continue; }
+    if (op.type != 'A') continue;
+    for (int page = 0; page < N; page++) {
+      if (op.servo >= 0 && op.servo != page) continue;
+      if (!waited) early[page] = true;
+      target[page] = op.value;
+    }
+  }
+  for (int page = 0; page < N; page++) {
+    int leg = PAGE_TO_LEG[page];
+    if (!early[page] && fabs(currentAngle[leg] - target[page]) >= 0.5) startLegRamp(leg, target[page], START_POSE_MS, now);
+  }
+}
+
 void z7StartProgram(const Z7Program &next) {
   stopBodyOnly();
   useBody(false);  // 車軸に合わせた揺らし（ab など）は止める
@@ -1030,6 +1059,7 @@ void z7StartProgram(const Z7Program &next) {
   programRunning = true;
   programWaitUntil = millis();
   mode = 'p';
+  startProgramPose(programWaitUntil);
   Serial.print(F("START program "));
   Serial.println(program.count);
 }
